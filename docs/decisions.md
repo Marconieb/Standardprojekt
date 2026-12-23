@@ -111,3 +111,10 @@
 - Scroll-Effekt: Hero-Titel kollabiert beim Scrollen (alpha/translation/scale via `graphicsLayer` + `derivedStateOf` auf `LazyListState`).
 - Kleine Animationen: `animateContentSize` am Status-Panel, `animateItem` in Listen, animierter Fortschritt.
 - Hell- und Dunkelmodus im Emulator verifiziert (API 37).
+
+## Cover, Metadaten und UI-Feinschliff (Dezember 2026)
+- Audio-Dateien bekommen beim Konvertieren ID3-Tags (Titel/Interpret) und ein eingebettetes Cover (MP3/FLAC). Cover-Quelle: YouTube-Thumbnail `https://i.ytimg.com/vi/<videoId>/hqdefault.jpg` (Spotify liefert pro Track kein Cover im Embed). WAV bleibt ohne Tags/Cover (uneinheitlich unterstuetzt).
+- `IndexedTrack.coverUrl` speichert die Cover-URL; Detail-Liste zeigt Thumbnails mit In-Memory-LruCache (`CoverThumb`), Platzhalter fuer Alt-Eintraege.
+- Datum wird menschenlesbar angezeigt ("23.12.2026, 19:16 Uhr"), Playlist-Karten haben die Buttons wieder rechts neben dem Namen, Hero-Titel fetter (42sp Bold), Format-Chip in Apple-Blau mit kontrastreicher Schrift.
+- **Bugfix:** Die Playlist-Link-Regex akzeptiert nur noch exakt 22 Base62-Zeichen mit Lookahead - bei doppelt eingefuegtem Link wurde vorher eine ungueltige ID ("...H4nhttps") extrahiert. Zusaetzlich ein Clear-Button im Link-Feld.
+- Emulator-verifiziert: MP3 mit ID3-Header, TIT2/TPE1 und APIC-JPEG (Offset 116), Detail-Ansicht mit Cover und lesbarem Datum.

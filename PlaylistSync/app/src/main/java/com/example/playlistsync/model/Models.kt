@@ -27,7 +27,10 @@ data class IndexedTrack(
     val filename: String,
     // YouTube-Video-ID des gewaehlten Treffers (Spec-Datenmodell "youtube_id").
     // Nullable, weil aeltere playlist_index.json das Feld noch nicht enthaelt.
-    val youtubeId: String? = null
+    val youtubeId: String? = null,
+    // Cover-URL (YouTube-Thumbnail) fuer die Anzeige in der App;
+    // aeltere Indexe haben das Feld nicht.
+    val coverUrl: String? = null
 )
 
 data class PlaylistIndex(

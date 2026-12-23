@@ -236,10 +236,21 @@ object PlaylistSyncManager {
         }
 
         val convertedFile = File(cacheDir, "converted_${track.spotifyTrackId}.${format.extension}")
+        val coverUrl = "https://i.ytimg.com/vi/${search.best.videoId}/hqdefault.jpg"
+        val coverFile = File(cacheDir, "cover_${track.spotifyTrackId}.jpg")
         try {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.LADEN))
             val downloaded =
                 YtDlpBridge.downloadAudio(search.best.url, cacheDir.absolutePath, "raw_${track.spotifyTrackId}") { _, _ -> }
+
+            // Cover (YouTube-Thumbnail) fuer die Einbettung in die Audiodatei laden;
+            // ohne Netz/Cover laeuft die Konvertierung ohne Bild weiter.
+            val coverPath = try {
+                SpotifyRepository.downloadToFile(coverUrl, coverFile)
+                coverFile.takeIf { it.length() > 0 }?.absolutePath
+            } catch (e: Exception) {
+                null
+            }
 
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.KONVERTIEREN))
             // Filename begrenzen (SAF-Limit ~255 Bytes) und bei Kollision die
@@ -252,7 +263,10 @@ object PlaylistSyncManager {
             if (folder.findFile(finalFilename) != null) {
                 finalFilename = "$baseName [${track.spotifyTrackId.take(8)}].${format.extension}"
             }
-            val ok = AudioConverter.convert(downloaded.path, convertedFile.absolutePath, format)
+            val ok = AudioConverter.convert(
+                downloaded.path, convertedFile.absolutePath, format,
+                title = track.title, artist = track.artist, coverPath = coverPath
+            )
             if (!ok) {
                 emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))
                 emit(SyncEvent.Status("Fehlgeschlagen: $label (Konvertierung)"))
@@ -267,7 +281,8 @@ object PlaylistSyncManager {
                 artist = track.artist,
                 durationMs = track.durationMs,
                 filename = finalFilename,
-                youtubeId = search.best.videoId
+                youtubeId = search.best.videoId,
+                coverUrl = coverUrl
             )
         } catch (e: Exception) {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))
@@ -278,6 +293,7 @@ object PlaylistSyncManager {
             cacheDir.listFiles { f -> f.name.startsWith("raw_${track.spotifyTrackId}.") }
                 ?.forEach { it.delete() }
             convertedFile.delete()
+            coverFile.delete()
         }
     }
 

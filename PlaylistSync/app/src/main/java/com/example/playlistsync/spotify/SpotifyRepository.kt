@@ -7,6 +7,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -41,10 +42,13 @@ object SpotifyRepository {
     //   https://open.spotify.com/intl-de/playlist/<id>
     //   https://open.spotify.com/embed/playlist/<id>
     //   spotify:playlist:<id>
+    // Spotify-IDs sind exakt 22 Base62-Zeichen; das Lookahead verhindert, dass
+    // bei aneinandergeklebten Links (z. B. "…H4nhttps://…") eine falsche ID
+    // extrahiert wird.
     private val playlistUrlRegex = Regex(
-        """(?:open\.spotify\.com/(?:intl-[A-Za-z]{2}(?:-[A-Za-z]{2})?/)?(?:embed/)?playlist/|spotify:playlist:)([A-Za-z0-9]+)"""
+        """(?:open\.spotify\.com/(?:intl-[A-Za-z]{2}(?:-[A-Za-z]{2})?/)?(?:embed/)?playlist/|spotify:playlist:)([A-Za-z0-9]{22})(?![A-Za-z0-9])"""
     )
-    private val bareIdRegex = Regex("^[A-Za-z0-9]{10,30}$")
+    private val bareIdRegex = Regex("^[A-Za-z0-9]{22}$")
 
     data class PlaylistRef(
         val playlistId: String,
@@ -115,6 +119,23 @@ object SpotifyRepository {
         val ref = fetchPlaylistRef(playlistId)
         val tracks = ref.trackIds.mapNotNull { id -> ref.knownTracks[id] ?: fetchTrack(id) }
         RemotePlaylist(ref.playlistId, ref.name, tracks)
+    }
+
+    /** Lädt eine HTTPS-Ressource (z. B. ein Cover-Bild) in eine lokale Datei. */
+    suspend fun downloadToFile(url: String, target: File) = withContext(Dispatchers.IO) {
+        require(url.startsWith("https://")) { "Nur HTTPS erlaubt: $url" }
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+        }
+        try {
+            if (connection.responseCode !in 200..299) return@withContext
+            target.parentFile?.mkdirs()
+            connection.inputStream.use { input -> target.outputStream().use { input.copyTo(it) } }
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun httpGet(url: String, headers: Map<String, String> = emptyMap()): Pair<Int, String> {

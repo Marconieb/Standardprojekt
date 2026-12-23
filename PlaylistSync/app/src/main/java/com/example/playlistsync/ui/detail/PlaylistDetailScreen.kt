@@ -39,6 +39,10 @@ import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.ui.home.PlaylistDetailState
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleSectionHeader
+import com.example.playlistsync.ui.theme.CoverThumb
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Screen 3: Detail einer heruntergeladenen Playlist.
@@ -88,7 +92,7 @@ fun PlaylistDetailScreen(
                 Spacer(Modifier.width(48.dp))
             }
             Text(
-                "${selectedFormat.label} · Zuletzt aktualisiert: ${detail.lastSynced.ifBlank { "unbekannt" }}",
+                "${selectedFormat.label} · Zuletzt aktualisiert: ${formatTimestamp(detail.lastSynced)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -209,20 +213,30 @@ fun PlaylistDetailScreen(
         item { AppleSectionHeader("Lokale Songs (${detail.tracks.size})") }
 
         items(detail.tracks, key = { it.spotifyTrackId }) { track ->
-            Column(modifier = Modifier.fillMaxWidth().animateItem()) {
-                Text(
-                    track.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    track.artist,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateItem()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CoverThumb(track.coverUrl)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        track.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        track.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
@@ -239,5 +253,19 @@ fun PlaylistDetailScreen(
         }
 
         item { Box(Modifier.height(24.dp)) }
+    }
+}
+
+/** ISO-UTC-Zeitstempel ("2026-12-23T17:06:56Z") menschenlesbar als Lokalzeit. */
+private fun formatTimestamp(iso: String): String {
+    if (iso.isBlank()) return "unbekannt"
+    return try {
+        val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val date = parser.parse(iso) ?: return iso
+        SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY).format(date) + " Uhr"
+    } catch (e: Exception) {
+        iso
     }
 }

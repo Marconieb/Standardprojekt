@@ -8,24 +8,65 @@ import kotlinx.coroutines.withContext
 
 /**
  * Konvertiert eine lokale Audiodatei (vom YouTube-Download, meist m4a/webm)
- * in MP3 (320 kbps CBR), WAV oder FLAC.
+ * in MP3 (320 kbps CBR), WAV oder FLAC - inklusive Titel/Interpret-Tags und
+ * eingebettetem Cover (MP3/FLAC).
  *
  * Nutzt die klassische ffmpeg-kit-Java-API (com.arthenica.ffmpegkit.*), die
  * von den aktuellen Nachfolgebibliotheken laut deren Doku 1:1 beibehalten wird.
  */
 object AudioConverter {
 
-    suspend fun convert(inputPath: String, outputPath: String, format: AudioFormat): Boolean =
-        withContext(Dispatchers.IO) {
-            val codecArgs = when (format) {
-                // Encoder explizit angeben, damit FFmpeg nicht vom Dateinamen
-                // abhängige Defaults wählt (libmp3lame ist in ffmpeg-kit-audio enthalten).
-                AudioFormat.MP3 -> "-vn -ar 44100 -ac 2 -c:a libmp3lame -b:a 320k"
-                AudioFormat.WAV -> "-vn -ar 44100 -ac 2 -c:a pcm_s16le"
-                AudioFormat.FLAC -> "-vn -c:a flac"
-            }
-            val command = "-y -i \"$inputPath\" $codecArgs \"$outputPath\""
-            val session = FFmpegKit.execute(command)
-            ReturnCode.isSuccess(session.returnCode)
+    suspend fun convert(
+        inputPath: String,
+        outputPath: String,
+        format: AudioFormat,
+        title: String = "",
+        artist: String = "",
+        coverPath: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val command = buildCommand(inputPath, outputPath, format, title, artist, coverPath)
+        val session = FFmpegKit.execute(command)
+        ReturnCode.isSuccess(session.returnCode)
+    }
+
+    private fun buildCommand(
+        inputPath: String,
+        outputPath: String,
+        format: AudioFormat,
+        title: String,
+        artist: String,
+        coverPath: String?
+    ): String {
+        val meta = buildString {
+            if (title.isNotBlank()) append(" -metadata title=\"${escape(title)}\"")
+            if (artist.isNotBlank()) append(" -metadata artist=\"${escape(artist)}\"")
         }
+        val hasCover = coverPath != null && format != AudioFormat.WAV
+        val inputs = if (hasCover) "-i \"$inputPath\" -i \"$coverPath\"" else "-i \"$inputPath\""
+
+        val codecArgs = when (format) {
+            // Encoder explizit angeben, damit FFmpeg nicht vom Dateinamen
+            // abhängige Defaults wählt (libmp3lame ist in ffmpeg-kit-audio enthalten).
+            AudioFormat.MP3 -> "-vn -ar 44100 -ac 2 -c:a libmp3lame -b:a 320k"
+            AudioFormat.WAV -> "-vn -ar 44100 -ac 2 -c:a pcm_s16le"
+            AudioFormat.FLAC -> "-vn -c:a flac"
+        }
+
+        val mapArgs = if (hasCover) {
+            // Audio vom ersten Input, Cover als attached picture vom zweiten.
+            // WICHTIG: -vn oben wuerde das Cover wieder entfernen, daher hier
+            // explizite Maps statt -vn.
+            "-map 0:a -map 1:v -c:v mjpeg -disposition:v attached_pic " +
+                "-metadata:s:v title=\"Cover\" -metadata:s:v comment=\"Cover (front)\" " +
+                (codecArgs.replace("-vn ", ""))
+        } else {
+            codecArgs
+        }
+
+        return "-y $inputs $mapArgs$meta \"$outputPath\""
+    }
+
+    /** Titel/Interpret fuer die FFmpeg-Kommandozeile entschaerfen. */
+    private fun escape(value: String): String =
+        value.replace("\"", "'").replace("\n", " ").replace("\r", " ")
 }
