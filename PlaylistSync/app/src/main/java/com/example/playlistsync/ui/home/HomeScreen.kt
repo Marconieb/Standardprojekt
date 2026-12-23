@@ -48,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -311,19 +312,27 @@ private fun SyncStatusPanel(
             }
             if (statusLines.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
+                val logScroll = rememberScrollState()
+                // Neue Log-Zeilen sollen sichtbar werden, ohne manuelles Scrollen.
+                LaunchedEffect(statusLines.size) {
+                    logScroll.animateScrollTo(logScroll.maxValue)
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(logScroll)
                 ) {
                     statusLines.forEach { line ->
-                        Text(
-                            line,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(2.dp))
+                        val color = when {
+                            line.contains("fehlgeschlagen", ignoreCase = true) ||
+                                line.startsWith("Fehler") -> MaterialTheme.colorScheme.error
+                            line.contains("fertig", ignoreCase = true) ||
+                                line.contains("wiederholt", ignoreCase = true) -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(line, style = MaterialTheme.typography.bodySmall, color = color)
+                        Spacer(Modifier.height(3.dp))
                     }
                 }
             }

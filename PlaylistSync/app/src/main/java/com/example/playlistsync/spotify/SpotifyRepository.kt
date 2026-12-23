@@ -99,11 +99,11 @@ object SpotifyRepository {
         try {
             val next = fetchNextData(EMBED_TRACK_URL + trackId, isPlaylist = false)
             val entity = entityOf(next)
-            val title = entity.get("title")?.asString
-                ?: entity.get("name")?.asString
+            val title = entity.stringOrNull("title")
+                ?: entity.stringOrNull("name")
                 ?: return@withContext null
             val artist = artistNames(entity)
-            val durationMs = entity.get("duration")?.asLong ?: return@withContext null
+            val durationMs = entity.longOrNull("duration") ?: return@withContext null
             RemoteTrack(trackId, title, artist, durationMs)
         } catch (e: Exception) {
             null
@@ -201,13 +201,13 @@ object SpotifyRepository {
         for (entry in array) {
             val obj = entry.asJsonObject
             if (obj.get("entityType")?.asString != "track") continue
-            val uri = obj.get("uri")?.asString ?: continue
+            val uri = obj.stringOrNull("uri") ?: continue
             if (!uri.startsWith("spotify:track:")) continue
             val id = uri.substringAfterLast(":")
             if (!bareIdRegex.matches(id)) continue
-            val title = obj.get("title")?.asString ?: obj.get("name")?.asString ?: continue
+            val title = obj.stringOrNull("title") ?: obj.stringOrNull("name") ?: continue
             val artist = artistNames(obj)
-            val durationMs = obj.get("duration")?.asLong ?: continue
+            val durationMs = obj.longOrNull("duration") ?: continue
             result.add(RemoteTrack(id, title, artist, durationMs))
         }
         return result
@@ -216,19 +216,26 @@ object SpotifyRepository {
     private fun artistNames(entity: JsonObject): String {
         val artists = entity.getAsJsonArray("artists")
         if (artists != null && artists.size() > 0) {
-            return artists.mapNotNull { it.asJsonObject.get("name")?.asString }
+            return artists.mapNotNull { it.asJsonObject.stringOrNull("name") }
                 .joinToString(", ")
         }
         // Im Playlist-Embed stehen die Interpreten in "subtitle" (mit NBSP getrennt).
-        return entity.get("subtitle")?.asString?.replace('\u00A0', ' ') ?: ""
+        return entity.stringOrNull("subtitle")?.replace('\u00A0', ' ') ?: ""
     }
+
+    // JSON null (z. B. duration bei Podcast-Episoden) darf die Playlist nicht abbrechen.
+    private fun JsonObject.stringOrNull(key: String): String? =
+        get(key)?.takeIf { !it.isJsonNull }?.let { runCatching { it.asString }.getOrNull() }
+
+    private fun JsonObject.longOrNull(key: String): Long? =
+        get(key)?.takeIf { !it.isJsonNull }?.let { runCatching { it.asLong }.getOrNull() }
 
     private fun extractTrackIds(items: JsonArray?): List<String> {
         if (items == null) return emptyList()
         val result = mutableListOf<String>()
         val seen = HashSet<String>()
         for (entry in items) {
-            val uri = entry.asJsonObject.get("uri")?.asString ?: continue
+            val uri = entry.asJsonObject.stringOrNull("uri") ?: continue
             if (!uri.startsWith("spotify:track:")) continue
             val id = uri.substringAfterLast(":")
             if (bareIdRegex.matches(id) && seen.add(id)) result.add(id)

@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_STATUS_LINES = 300
 private const val SETTINGS_PREFS = "playlist_sync_settings"
 private const val KEY_DEFAULT_FORMAT = "default_format"
+private const val KEY_LAST_LINK = "last_link"
 
 /** Detail-Ansicht einer bereits heruntergeladenen Playlist (Screen 3). */
 data class PlaylistDetailState(
@@ -56,7 +57,9 @@ data class HomeUiState(
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(HomeUiState(selectedFormat = loadDefaultFormat()))
+    private val _uiState = MutableStateFlow(
+        HomeUiState(selectedFormat = loadDefaultFormat(), linkInput = loadLastLink())
+    )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     init {
@@ -65,6 +68,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onLinkChanged(value: String) {
+        // Persistieren: ueberlebt Prozess-Tod / abgebrochene Syncs, damit der
+        // Link nach einer Unterbrechung nicht neu eingefuegt werden muss.
+        prefs().edit().putString(KEY_LAST_LINK, value).apply()
         _uiState.update { it.copy(linkInput = value, errorMessage = null) }
     }
 
@@ -318,4 +324,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val stored = prefs().getString(KEY_DEFAULT_FORMAT, null)
         return AudioFormat.entries.firstOrNull { it.name == stored } ?: AudioFormat.MP3
     }
+
+    private fun loadLastLink(): String = prefs().getString(KEY_LAST_LINK, "") ?: ""
 }

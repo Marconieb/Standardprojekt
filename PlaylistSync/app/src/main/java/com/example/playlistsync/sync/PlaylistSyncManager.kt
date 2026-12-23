@@ -1,17 +1,22 @@
 package com.example.playlistsync.sync
 
 import android.content.Context
+import androidx.documentfile.provider.DocumentFile
 import com.example.playlistsync.download.AudioConverter
 import com.example.playlistsync.download.MatchScorer
 import com.example.playlistsync.download.YtDlpBridge
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.IndexedTrack
 import com.example.playlistsync.model.PlaylistIndex
+import com.example.playlistsync.model.RemoteTrack
 import com.example.playlistsync.model.SyncEvent
 import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.PlaylistIndexStore
 import com.example.playlistsync.storage.StorageManager
-import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -19,11 +24,21 @@ import java.util.Locale
 
 object PlaylistSyncManager {
 
+    /** Ergebnis der (vorab) ausgefuehrten Suche fuer einen Track. */
+    private data class TrackSearch(
+        val track: RemoteTrack?,
+        val best: MatchScorer.Candidate?,
+        val error: String? = null
+    )
+
     /**
      * Lädt eine Playlist erstmalig herunter oder gleicht eine bereits
      * heruntergeladene Playlist mit dem aktuellen Spotify-Stand ab:
      * entfernte Songs werden gelöscht, neue nachgeladen. Sendet laufend
      * Status-Events über [emit] (Fortschritt + Log je Song-Phase).
+     *
+     * Die Suche für den nächsten Song läuft parallel zum Download des
+     * aktuellen – das verkuerzt die Laufzeit deutlich (Netzwerk-I/O).
      */
     suspend fun sync(
         context: Context,
@@ -50,7 +65,7 @@ object PlaylistSyncManager {
         val remoteIds = ref.trackIds.toSet()
 
         // 1) Aus der Playlist entfernte Songs endgueltig loeschen.
-        // SICHHEITSREGEL: Wenn nur die Embed-Liste (max. 100 Tracks) erreichbar war,
+        // SICHERHEITSREGEL: Wenn nur die Embed-Liste (max. 100 Tracks) erreichbar war,
         // wissen wir nichts ueber Songs jenseits der ersten 100 - niemals loeschen,
         // sonst zerstoert ein temporaerer Spotify-Ausfall die gesamte lokale Playlist.
         val removed = if (ref.limitedToEmbed) {
@@ -72,19 +87,47 @@ object PlaylistSyncManager {
         }
 
         // 2) Neue Songs suchen, laden, konvertieren, ablegen.
-        // distinct(): dieselbe Track-ID kann in einer Playlist mehrfach vorkommen
-        // (Embed-Fallback liefert Duplikate); sonst wuerde doppelt geladen.
+        // distinct(): dieselbe Track-ID kann in einer Playlist mehrfach vorkommen.
         val newIds = ref.trackIds.filter { it !in existingIds }.distinct()
-        val cacheDir = File(context.cacheDir, "download_tmp").apply { mkdirs() }
+        val cacheDir = prepareCacheDir(context)
         val mimeType = mimeTypeOf(format)
 
-        for ((processed, trackId) in newIds.withIndex()) {
-            val added = processTrack(
-                context, folder, ref, trackId,
-                index = processed + 1, total = newIds.size,
-                format = format, mimeType = mimeType, cacheDir = cacheDir, emit = emit
-            )
-            if (added != null) remainingTracks.add(added)
+        coroutineScope {
+            val failed = mutableListOf<String>()
+            var prefetched: kotlinx.coroutines.Deferred<TrackSearch>? = null
+            for ((processed, trackId) in newIds.withIndex()) {
+                val index = processed + 1
+                val search = prefetched ?: async(Dispatchers.IO) { searchTrack(ref, trackId) }
+                // Naechste Suche schon starten, waehrend dieser Song geladen wird.
+                prefetched = newIds.getOrNull(processed + 1)?.let { nextId ->
+                    async(Dispatchers.IO) { searchTrack(ref, nextId) }
+                }
+                val result = search.await()
+                val added = finishTrack(
+                    context, folder, result, trackId, index, newIds.size,
+                    format, mimeType, cacheDir, emit
+                )
+                if (added != null) remainingTracks.add(added) else failed.add(trackId)
+            }
+
+            // Automatische Wiederholung: einzelne Songs scheitern oft nur sporadisch
+            // (Netzwerk/YouTube); bisher musste der Nutzer manuell nachdruecken.
+            var round = 1
+            while (failed.isNotEmpty() && round <= 2) {
+                val retryIds = failed.toList()
+                failed.clear()
+                emit(SyncEvent.Status("${retryIds.size} Song(s) werden wiederholt (Versuch ${round + 1})..."))
+                delay(3_000L * round)
+                for ((i, trackId) in retryIds.withIndex()) {
+                    val search = searchTrack(ref, trackId)
+                    val added = finishTrack(
+                        context, folder, search, trackId, i + 1, retryIds.size,
+                        format, mimeType, cacheDir, emit
+                    )
+                    if (added != null) remainingTracks.add(added) else failed.add(trackId)
+                }
+                round++
+            }
         }
 
         val newIndex = PlaylistIndex(
@@ -124,9 +167,10 @@ object PlaylistSyncManager {
             return true
         }
 
-        val cacheDir = File(context.cacheDir, "download_tmp").apply { mkdirs() }
-        val added = processTrack(
-            context, folder, ref, trackId,
+        val cacheDir = prepareCacheDir(context)
+        val search = searchTrack(ref, trackId)
+        val added = finishTrack(
+            context, folder, search, trackId,
             index = 1, total = 1,
             format = format, mimeType = mimeTypeOf(format), cacheDir = cacheDir, emit = emit
         )
@@ -147,14 +191,34 @@ object PlaylistSyncManager {
     }
 
     /**
-     * Sucht/laedt/konvertiert einen einzelnen Song und legt ihn im SAF-Ordner ab.
-     * Fehler werden isoliert behandelt (Log-Event) und als null zurueckgegeben -
-     * der Gesamtprozess laeuft weiter.
+     * Metadaten + YouTube-Suche fuer einen Track. Fehler werden als Text
+     * im Ergebnis transportiert statt geworfen - ein Song darf nie den
+     * Gesamtprozess abbrechen.
      */
-    private suspend fun processTrack(
+    private suspend fun searchTrack(
+        ref: SpotifyRepository.PlaylistRef,
+        trackId: String
+    ): TrackSearch {
+        // Metadaten jenseits der ersten 100 werden hier lazy nachgeladen.
+        val track = ref.knownTracks[trackId] ?: SpotifyRepository.fetchTrack(trackId)
+            ?: return TrackSearch(null, null, "Metadaten nicht verfuegbar")
+        return try {
+            val candidates = YtDlpBridge.searchCandidates("${track.artist} ${track.title} audio", limit = 5)
+            val best = MatchScorer.pickBest(candidates, track.title, track.artist, track.durationMs)
+            TrackSearch(track, best, if (best == null) "kein passender YouTube-Treffer" else null)
+        } catch (e: Exception) {
+            TrackSearch(track, null, e.message ?: "Unbekannter Fehler bei der Suche")
+        }
+    }
+
+    /**
+     * Laedt den gefundenen Treffer herunter, konvertiert und legt ihn im
+     * SAF-Ordner ab. Gibt null bei Fehlern zurueck (Fehler stehen im Log).
+     */
+    private suspend fun finishTrack(
         context: Context,
         folder: DocumentFile,
-        ref: SpotifyRepository.PlaylistRef,
+        search: TrackSearch,
         trackId: String,
         index: Int,
         total: Int,
@@ -163,31 +227,19 @@ object PlaylistSyncManager {
         cacheDir: File,
         emit: suspend (SyncEvent) -> Unit
     ): IndexedTrack? {
-        // Metadaten fuer Tracks jenseits der ersten 100 werden hier lazy nachgeladen.
-        val track = ref.knownTracks[trackId] ?: SpotifyRepository.fetchTrack(trackId)
+        val track = search.track
         val label = if (track != null) "${track.artist} - ${track.title}" else trackId
-        if (track == null) {
+        if (track == null || search.best == null) {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))
-            emit(SyncEvent.Status("Fehlgeschlagen: $label (Metadaten nicht verfuegbar)"))
+            emit(SyncEvent.Status("Fehlgeschlagen: $label (${search.error ?: "kein passender YouTube-Treffer"})"))
             return null
         }
 
         val convertedFile = File(cacheDir, "converted_${track.spotifyTrackId}.${format.extension}")
-        var downloadedPath: String? = null
         try {
-            emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.SUCHEN))
-            val query = "${track.artist} ${track.title} audio"
-            val candidates = YtDlpBridge.searchCandidates(query, limit = 5)
-            val best = MatchScorer.pickBest(candidates, track.title, track.artist, track.durationMs)
-            if (best == null) {
-                emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))
-                emit(SyncEvent.Status("Fehlgeschlagen: $label (kein passender YouTube-Treffer)"))
-                return null
-            }
-
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.LADEN))
-            val downloaded = YtDlpBridge.downloadAudio(best.url, cacheDir.absolutePath, "raw_${track.spotifyTrackId}") { _, _ -> }
-            downloadedPath = downloaded.path
+            val downloaded =
+                YtDlpBridge.downloadAudio(search.best.url, cacheDir.absolutePath, "raw_${track.spotifyTrackId}") { _, _ -> }
 
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.KONVERTIEREN))
             // Filename begrenzen (SAF-Limit ~255 Bytes) und bei Kollision die
@@ -215,7 +267,7 @@ object PlaylistSyncManager {
                 artist = track.artist,
                 durationMs = track.durationMs,
                 filename = finalFilename,
-                youtubeId = best.videoId
+                youtubeId = search.best.videoId
             )
         } catch (e: Exception) {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))
@@ -223,7 +275,6 @@ object PlaylistSyncManager {
             return null
         } finally {
             // yt-dlp legt je nach Quellformat raw_<id>.m4a / .webm / ... an.
-            downloadedPath?.let { File(it).delete() }
             cacheDir.listFiles { f -> f.name.startsWith("raw_${track.spotifyTrackId}.") }
                 ?.forEach { it.delete() }
             convertedFile.delete()
@@ -235,6 +286,16 @@ object PlaylistSyncManager {
         AudioFormat.WAV -> "audio/wav"
         AudioFormat.FLAC -> "audio/flac"
     }
+
+    /**
+     * Leerer Arbeitsordner fuer einen neuen Lauf. Raeumt Reste eines
+     * abgebrochenen Syncs weg (Prozess-Tod laesst raw- und converted-Dateien liegen).
+     */
+    private fun prepareCacheDir(context: Context): File =
+        File(context.cacheDir, "download_tmp").apply {
+            mkdirs()
+            listFiles()?.forEach { it.delete() }
+        }
 
     private fun nowTimestamp(): String =
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())
