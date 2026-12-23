@@ -6,3 +6,10 @@ sdk.dir=/pfad/zu/deinem/Android/Sdk
 
 # Keine Spotify-Zugangsdaten noetig: Die App liest oeffentliche Playlists
 # ueber die oeffentliche Embed-Seite (spotify/SpotifyRepository.kt).
+
+# Optional: Release-Signatur (ohne diese Angaben ist die Release-APK unsigniert).
+# Keystore und Passwort NIEMALS einchecken - local.properties ist in .gitignore.
+# release.storeFile=C:/Users/<name>/.android/keystores/playlistsync-release.jks
+# release.storePassword=<passwort>
+# release.keyAlias=playlistsync
+# release.keyPassword=<passwort>

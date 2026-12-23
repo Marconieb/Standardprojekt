@@ -97,3 +97,9 @@
 - `apple-design` (npx skills add dickwu/apple-design-skill, installiert unter `.agents/skills`) und `app-security-review` (vom Desktop nach `.opencode/skills/app-security-review` verschoben) sind aktiv.
 - UI nach Apple-HIG-Fundamentals auf Material 3 uebertragen: klare Hierarchie (Titel + Untertitel, Sektionen), korrekte deutsche Umlaute, destruktive Aktion (Loeschen) in Fehlerfarbe mit Bestaetigungsdialog, einladender Empty State, Zurueck als IconButton mit contentDescription, einheitliche Abstaende.
 - Sicherheit: yt-dlp versionsgepinnt, HTTPS im HTTP-Client erzwungen, `docs/security-review.md` mit Pruefbereichen/Befunden angelegt.
+
+## Release-Signatur (Dezember 2026)
+- Eigener Release-Keystore: `C:\Users\marco\.android\keystores\playlistsync-release.jks` (Alias `playlistsync`, RSA 4096, 10000 Tage). Passwort in `keystore-info.txt` daneben - NICHT im Repo.
+- Signing-Werte kommen aus `local.properties` (gitignored); ohne sie bleibt die Release-APK unsigniert.
+- `app-release.apk` (88,5 MB, R8, v2-Signatur verifiziert) und `app-debug.apk` liegen im GitHub-Release v1.0.0.
+- WICHTIG: Keystore + Passwort sichern - ohne sie sind keine App-Updates moeglich.

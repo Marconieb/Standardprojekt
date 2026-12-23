@@ -1,4 +1,11 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
+
+// Release-Signatur kommt aus local.properties (gitignored) - siehe local.properties.example.
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
 
 plugins {
     id("com.android.application")
@@ -35,6 +42,18 @@ android {
         compose = true
     }
 
+    signingConfigs {
+        val storePath = localProps.getProperty("release.storeFile")
+        if (storePath != null) {
+            create("release") {
+                storeFile = file(storePath)
+                storePassword = localProps.getProperty("release.storePassword")
+                keyAlias = localProps.getProperty("release.keyAlias")
+                keyPassword = localProps.getProperty("release.keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             // R8 aktiv: Code-Obfuskation/-Shrinking fuer eine verteilbare APK.
@@ -42,6 +61,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Signiert nur, wenn local.properties die Keystore-Angaben enthaelt.
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
