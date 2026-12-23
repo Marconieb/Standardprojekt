@@ -9,7 +9,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.playlistsync.PlaylistSyncApp
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.IndexedTrack
+import com.example.playlistsync.deezer.DeezerRepository
+import com.example.playlistsync.download.MatchScorer
+import com.example.playlistsync.download.YtDlpBridge
 import com.example.playlistsync.model.LocalPlaylistSummary
+import com.example.playlistsync.model.PlaylistSource
 import com.example.playlistsync.model.SyncEvent
 import com.example.playlistsync.player.AudioFx
 import com.example.playlistsync.player.PlaybackController
@@ -50,7 +54,9 @@ data class PlaylistDetailState(
     /** IDs der aktuellen Spotify-Playlist; null = noch nicht geladen oder Fehler. */
     val remoteIds: Set<String>? = null,
     val isLoadingRemote: Boolean = false,
-    val remoteError: String? = null
+    val remoteError: String? = null,
+    val source: String = "spotify",
+    val coverUrl: String? = null
 )
 
 /** Bottom-Navigation der App. */
@@ -81,7 +87,11 @@ data class HomeUiState(
     val profilePicture: String? = null,
     val profileError: String? = null,
     /** Ueberblendung zwischen Songs in Sekunden. */
-    val fadeSeconds: Int = 3
+    val fadeSeconds: Int = 3,
+    // Einzelsong-Suche (ohne Playlist-Link)
+    val songQuery: String = "",
+    val searchResults: List<MatchScorer.Candidate> = emptyList(),
+    val isSearching: Boolean = false
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -261,7 +271,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         trackCount = index.tracks.size,
                         lastSynced = index.lastSynced,
                         // Playlist-Cover, sonst das Cover des ersten Songs.
-                        coverUrl = index.coverUrl ?: index.tracks.firstOrNull()?.coverUrl
+                        coverUrl = index.coverUrl ?: index.tracks.firstOrNull()?.coverUrl,
+                        source = index.source ?: "spotify"
                     )
                 }
             }
@@ -305,23 +316,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         name = index.name,
                         spotifyPlaylistId = index.spotifyPlaylistId,
                         lastSynced = index.lastSynced,
-                        tracks = index.tracks.toList()
+                        tracks = index.tracks.toList(),
+                        source = index.source ?: "spotify",
+                        coverUrl = index.coverUrl ?: index.tracks.firstOrNull()?.coverUrl
                     )
                 )
             }
-            loadRemoteIds(index.spotifyPlaylistId)
+            loadRemoteIds(index.spotifyPlaylistId, index.source ?: "spotify")
         }
     }
 
     /** Vergleicht den lokalen Index mit der aktuellen Spotify-Playlist (Status ok/fehlend/veraltet). */
-    private fun loadRemoteIds(playlistId: String) {
+    private fun loadRemoteIds(playlistId: String, source: String = "spotify") {
         if (playlistId.isBlank()) return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(detailPlaylist = it.detailPlaylist?.copy(isLoadingRemote = true, remoteError = null))
             }
             try {
-                val ref = SpotifyRepository.fetchPlaylistRef(playlistId)
+                val ref = sourceFor(source).fetchPlaylistRef(playlistId)
                 _uiState.update {
                     it.copy(
                         detailPlaylist = it.detailPlaylist?.copy(
@@ -374,7 +387,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         syncJob = viewModelScope.launch {
             try {
                 PlaylistSyncManager.syncSingleTrack(
-                    context, detail.spotifyPlaylistId, trackId, _uiState.value.selectedFormat
+                    context, sourceFor(detail.source), detail.spotifyPlaylistId, trackId, _uiState.value.selectedFormat
                 ) { appendEvent(it) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
@@ -385,7 +398,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 refreshLocalPlaylists()
                 _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
                 // Warteschlange von "Alle aktualisieren" weiterfuehren.
-                if (pendingSyncs.isNotEmpty()) startSync(pendingSyncs.removeFirst())
+                if (pendingSyncs.isNotEmpty()) {
+                    val next = pendingSyncs.removeFirst()
+                    onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
+                }
             }
         }
     }
@@ -393,11 +409,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     // --- Download / Update ----------------------------------------------------
 
     fun onDownloadClicked() {
-        val link = _uiState.value.linkInput
-        val playlistId = SpotifyRepository.extractPlaylistId(link)
-        if (playlistId == null) {
+        val link = _uiState.value.linkInput.trim()
+        val spotifyId = SpotifyRepository.extractPlaylistId(link)
+        val deezerId = DeezerRepository.extractPlaylistId(link)
+        if (isSoundcloudLink(link)) {
+            onSoundcloudDownload(link)
+            return
+        }
+        if (spotifyId == null && deezerId == null) {
             _uiState.update {
-                it.copy(errorMessage = "Das sieht nicht nach einem gueltigen oeffentlichen Spotify-Playlist-Link aus.")
+                it.copy(errorMessage = "Kein gueltiger Spotify- oder Deezer-Playlist-Link.")
             }
             return
         }
@@ -405,12 +426,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(errorMessage = "Bitte zuerst einen Speicherort auswaehlen.") }
             return
         }
-        startSync(playlistId)
+        if (deezerId != null) startSync(DeezerRepository, deezerId, "deezer")
+        else startSync(SpotifyRepository, spotifyId!!, "spotify")
     }
 
-    fun onUpdateClicked(playlistId: String) {
-        startSync(playlistId)
+    fun onUpdateClicked(playlistId: String, source: String = "spotify") {
+        startSync(sourceFor(source), playlistId, source)
     }
+
+    private fun sourceFor(source: String): PlaylistSource =
+        if (source == "deezer") DeezerRepository else SpotifyRepository
 
     /** Wartende Playlists fuer "Alle aktualisieren". */
     private val pendingSyncs = ArrayDeque<String>()
@@ -419,11 +444,90 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onUpdateAllClicked() {
         if (_uiState.value.isBusy) return
         pendingSyncs.clear()
-        pendingSyncs.addAll(_uiState.value.localPlaylists.map { it.spotifyPlaylistId })
-        if (pendingSyncs.isNotEmpty()) startSync(pendingSyncs.removeFirst())
+        pendingSyncs.addAll(_uiState.value.localPlaylists.map { it.source + "|" + it.spotifyPlaylistId })
+        if (pendingSyncs.isNotEmpty()) {
+            val next = pendingSyncs.removeFirst()
+            onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
+        }
     }
 
-    private fun startSync(playlistId: String) {
+    /** Erkennt SoundCloud-Links und laedt sie direkt (ohne YouTube-Matching). */
+    private fun isSoundcloudLink(input: String): Boolean =
+        Regex("""soundcloud\.com|snd\.sc""").containsMatchIn(input)
+
+    fun onSoundcloudDownload(url: String) {
+        if (_uiState.value.isBusy) return
+        if (!_uiState.value.hasStorageFolder) {
+            _uiState.update { it.copy(errorMessage = "Bitte zuerst einen Speicherort auswaehlen.") }
+            return
+        }
+        val context = getApplication<Application>()
+        _uiState.update {
+            it.copy(isBusy = true, currentSong = null, statusLines = listOf("SoundCloud-Download gestartet..."), errorMessage = null)
+        }
+        SyncForegroundService.start(context, "Lade SoundCloud-Song...")
+        syncJob = viewModelScope.launch {
+            try {
+                PlaylistSyncManager.downloadDirect(context, url, _uiState.value.selectedFormat) { appendEvent(it) }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
+                appendLine("Fehler: ${e.message}")
+            } finally {
+                SyncForegroundService.stop(context)
+                _uiState.update { it.copy(isBusy = false, currentSong = null) }
+                refreshLocalPlaylists()
+            }
+        }
+    }
+
+    fun onSongQueryChanged(value: String) {
+        _uiState.update { it.copy(songQuery = value) }
+    }
+
+    /** Sucht Einzelsongs auf YouTube (ohne Playlist-Link). */
+    fun onSearchSongsClicked() {
+        val query = _uiState.value.songQuery.trim()
+        if (query.isEmpty() || _uiState.value.isSearching) return
+        _uiState.update { it.copy(isSearching = true, searchResults = emptyList(), errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val results = YtDlpBridge.searchCandidates(query, limit = 8)
+                _uiState.update { it.copy(searchResults = results, isSearching = false) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isSearching = false, errorMessage = "Suche fehlgeschlagen: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /** Laedt einen gefundenen Einzelsong-Treffer herunter. */
+    fun onDownloadCandidate(candidate: MatchScorer.Candidate) {
+        if (_uiState.value.isBusy) return
+        if (!_uiState.value.hasStorageFolder) {
+            _uiState.update { it.copy(errorMessage = "Bitte zuerst einen Speicherort auswaehlen.") }
+            return
+        }
+        val context = getApplication<Application>()
+        _uiState.update {
+            it.copy(isBusy = true, currentSong = null, statusLines = listOf("Lade ${candidate.title}..."), errorMessage = null)
+        }
+        SyncForegroundService.start(context, "Lade Song...")
+        syncJob = viewModelScope.launch {
+            try {
+                PlaylistSyncManager.downloadCandidate(context, candidate, _uiState.value.selectedFormat) { appendEvent(it) }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
+                appendLine("Fehler: ${e.message}")
+            } finally {
+                SyncForegroundService.stop(context)
+                _uiState.update { it.copy(isBusy = false, currentSong = null) }
+                refreshLocalPlaylists()
+            }
+        }
+    }
+
+    private fun startSync(source: PlaylistSource, playlistId: String, sourceName: String) {
         if (_uiState.value.isBusy) return
         val context = getApplication<Application>()
         _uiState.update {
@@ -440,7 +544,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         SyncForegroundService.start(context, "Synchronisiere Playlist...")
         syncJob = viewModelScope.launch {
             try {
-                PlaylistSyncManager.sync(context, playlistId, _uiState.value.selectedFormat) { event ->
+                PlaylistSyncManager.sync(context, source, playlistId, _uiState.value.selectedFormat) { event ->
                     appendEvent(event)
                 }
             } catch (e: Exception) {
@@ -452,7 +556,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 refreshLocalPlaylists()
                 _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
                 // Warteschlange von "Alle aktualisieren" weiterfuehren.
-                if (pendingSyncs.isNotEmpty()) startSync(pendingSyncs.removeFirst())
+                if (pendingSyncs.isNotEmpty()) {
+                    val next = pendingSyncs.removeFirst()
+                    onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
+                }
             }
         }
     }

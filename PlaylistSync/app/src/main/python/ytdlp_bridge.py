@@ -50,6 +50,20 @@ def search_candidates(query, limit=5):
     return json.dumps(results)
 
 
+def probe_url(url):
+    """Liest Titel/Interpret/Dauer/Thumbnail einer direkten Medien-URL (z. B. SoundCloud)."""
+    ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    return json.dumps({
+        "id": str(info.get("id") or ""),
+        "title": info.get("track") or info.get("title") or "",
+        "artist": info.get("artist") or info.get("uploader") or info.get("creator") or "",
+        "duration": info.get("duration"),
+        "thumbnail": info.get("thumbnail") or "",
+    })
+
+
 def download_audio(video_url, output_dir, output_basename, progress_listener=None):
     def hook(d):
         if progress_listener is None:

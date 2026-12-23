@@ -8,6 +8,8 @@ import com.example.playlistsync.download.YtDlpBridge
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.IndexedTrack
 import com.example.playlistsync.model.PlaylistIndex
+import com.example.playlistsync.model.PlaylistRef
+import com.example.playlistsync.model.PlaylistSource
 import com.example.playlistsync.model.RemoteTrack
 import com.example.playlistsync.model.SyncEvent
 import com.example.playlistsync.spotify.SpotifyRepository
@@ -42,12 +44,13 @@ object PlaylistSyncManager {
      */
     suspend fun sync(
         context: Context,
+        source: PlaylistSource,
         playlistId: String,
         format: AudioFormat,
         emit: suspend (SyncEvent) -> Unit
     ) {
-        emit(SyncEvent.Status("Lade Playlist-Infos von Spotify..."))
-        val ref = SpotifyRepository.fetchPlaylistRef(playlistId)
+        emit(SyncEvent.Status("Lade Playlist-Infos..."))
+        val ref = source.fetchPlaylistRef(playlistId)
         emit(SyncEvent.Status("${ref.name}: ${ref.trackIds.size} Tracks gefunden."))
         if (ref.limitedToEmbed) {
             emit(SyncEvent.Status("Hinweis: Nur die ersten ${ref.trackIds.size} Tracks erreichbar (erweiterte Liste ausgefallen)."))
@@ -155,7 +158,7 @@ object PlaylistSyncManager {
     private suspend fun persistIndex(
         context: Context,
         folder: DocumentFile,
-        ref: SpotifyRepository.PlaylistRef,
+        ref: PlaylistRef,
         tracks: List<IndexedTrack>
     ) {
         PlaylistIndexStore.save(
@@ -165,7 +168,8 @@ object PlaylistSyncManager {
                 name = ref.name,
                 lastSynced = nowTimestamp(),
                 tracks = tracks.toMutableList(),
-                coverUrl = ref.coverUrl
+                coverUrl = ref.coverUrl,
+                source = ref.source
             )
         )
     }
@@ -177,13 +181,14 @@ object PlaylistSyncManager {
      */
     suspend fun syncSingleTrack(
         context: Context,
+        source: PlaylistSource,
         playlistId: String,
         trackId: String,
         format: AudioFormat,
         emit: suspend (SyncEvent) -> Unit
     ): Boolean {
-        emit(SyncEvent.Status("Lade Playlist-Infos von Spotify..."))
-        val ref = SpotifyRepository.fetchPlaylistRef(playlistId)
+        emit(SyncEvent.Status("Lade Playlist-Infos..."))
+        val ref = source.fetchPlaylistRef(playlistId)
         val folder = StorageManager.getOrCreatePlaylistFolder(context, ref.name)
         if (folder == null) {
             emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
@@ -222,12 +227,99 @@ object PlaylistSyncManager {
     }
 
     /**
+     * Laedt eine direkte Medien-URL (z. B. SoundCloud) ohne YouTube-Matching
+     * in die Playlist "SoundCloud".
+     */
+    suspend fun downloadDirect(
+        context: Context,
+        url: String,
+        format: AudioFormat,
+        emit: suspend (SyncEvent) -> Unit
+    ) {
+        emit(SyncEvent.Status("Lade Song-Infos..."))
+        val info = YtDlpBridge.probeUrl(url)
+        val folder = StorageManager.getOrCreatePlaylistFolder(context, "SoundCloud")
+        if (folder == null) {
+            emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
+            return
+        }
+        val track = RemoteTrack(
+            spotifyTrackId = info.id.ifBlank { "sc_" + url.hashCode() },
+            title = info.title.ifBlank { "SoundCloud-Song" },
+            artist = info.artist,
+            durationMs = ((info.duration ?: 0.0) * 1000).toLong()
+        )
+        val best = MatchScorer.Candidate(info.id, info.title, info.duration?.toInt(), url)
+        val existing = PlaylistIndexStore.load(context, folder)
+        val added = finishTrack(
+            context, folder, TrackSearch(track, best, null), track.spotifyTrackId,
+            index = 1, total = 1, format = format, album = "SoundCloud",
+            cacheDir = prepareCacheDir(context),
+            ownedFilenames = existing?.tracks?.map { it.filename }?.toSet() ?: emptySet(),
+            emit = emit,
+            coverOverride = info.thumbnail.ifBlank { null }
+        )
+        if (added != null) {
+            val tracks = existing?.tracks ?: mutableListOf()
+            tracks.add(added)
+            PlaylistIndexStore.save(
+                context, folder,
+                PlaylistIndex(
+                    "soundcloud", "SoundCloud", nowTimestamp(), tracks,
+                    coverUrl = existing?.coverUrl, source = "soundcloud"
+                )
+            )
+            emit(SyncEvent.Finished)
+        }
+    }
+
+    /** Laedt einen gewaehlten YouTube-Treffer in die Playlist "Einzelne Songs". */
+    suspend fun downloadCandidate(
+        context: Context,
+        candidate: MatchScorer.Candidate,
+        format: AudioFormat,
+        emit: suspend (SyncEvent) -> Unit
+    ) {
+        val folder = StorageManager.getOrCreatePlaylistFolder(context, "Einzelne Songs")
+        if (folder == null) {
+            emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
+            return
+        }
+        val track = RemoteTrack(
+            spotifyTrackId = candidate.videoId,
+            title = candidate.title,
+            artist = "YouTube",
+            durationMs = (candidate.durationSec ?: 0) * 1000L
+        )
+        val existing = PlaylistIndexStore.load(context, folder)
+        val added = finishTrack(
+            context, folder, TrackSearch(track, candidate, null), track.spotifyTrackId,
+            index = 1, total = 1, format = format, album = "Einzelne Songs",
+            cacheDir = prepareCacheDir(context),
+            ownedFilenames = existing?.tracks?.map { it.filename }?.toSet() ?: emptySet(),
+            emit = emit
+        )
+        if (added != null) {
+            val tracks = existing?.tracks ?: mutableListOf()
+            tracks.add(added)
+            PlaylistIndexStore.save(
+                context, folder,
+                PlaylistIndex(
+                    "single-songs", "Einzelne Songs", nowTimestamp(), tracks,
+                    coverUrl = existing?.coverUrl, source = "youtube"
+                )
+            )
+            emit(SyncEvent.Finished)
+        }
+    }
+
+    /**
      * Metadaten + YouTube-Suche fuer einen Track. Fehler werden als Text
      * im Ergebnis transportiert statt geworfen - ein Song darf nie den
      * Gesamtprozess abbrechen.
      */
     private suspend fun searchTrack(
-        ref: SpotifyRepository.PlaylistRef,
+        ref: PlaylistRef,
         trackId: String
     ): TrackSearch {
         // Metadaten jenseits der ersten 100 werden hier lazy nachgeladen.
@@ -257,7 +349,8 @@ object PlaylistSyncManager {
         album: String,
         cacheDir: File,
         ownedFilenames: Set<String>,
-        emit: suspend (SyncEvent) -> Unit
+        emit: suspend (SyncEvent) -> Unit,
+        coverOverride: String? = null
     ): IndexedTrack? {
         val track = search.track
         val label = if (track != null) "${track.artist} - ${track.title}" else trackId
@@ -269,8 +362,8 @@ object PlaylistSyncManager {
 
         var convertedFile: File? = null
         // Echtes Spotify-Album-Cover; Fallback: YouTube-Thumbnail des Treffers.
-        val coverUrl = SpotifyRepository.fetchTrackCover(track.spotifyTrackId)
-            ?: "https://i.ytimg.com/vi/${search.best.videoId}/hqdefault.jpg"
+        val coverUrl = coverOverride ?: (SpotifyRepository.fetchTrackCover(track.spotifyTrackId)
+            ?: "https://i.ytimg.com/vi/${search.best.videoId}/hqdefault.jpg")
         val coverFile = File(cacheDir, "cover_${track.spotifyTrackId}.jpg")
         try {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.LADEN))

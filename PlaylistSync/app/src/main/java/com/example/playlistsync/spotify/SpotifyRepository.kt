@@ -1,5 +1,7 @@
 package com.example.playlistsync.spotify
 
+import com.example.playlistsync.model.PlaylistRef
+import com.example.playlistsync.model.PlaylistSource
 import com.example.playlistsync.model.RemotePlaylist
 import com.example.playlistsync.model.RemoteTrack
 import com.google.gson.JsonArray
@@ -27,7 +29,7 @@ import java.net.URL
  * offizielle Web API. Die HTML-/JSON-Struktur kann sich ändern; dann müssen
  * die Pfade hier angepasst werden (die App zeigt eine verständliche Meldung).
  */
-object SpotifyRepository {
+object SpotifyRepository : PlaylistSource {
 
     private const val EMBED_PLAYLIST_URL = "https://open.spotify.com/embed/playlist/"
     private const val EMBED_TRACK_URL = "https://open.spotify.com/embed/track/"
@@ -50,19 +52,6 @@ object SpotifyRepository {
     )
     private val bareIdRegex = Regex("^[A-Za-z0-9]{22}$")
 
-    data class PlaylistRef(
-        val playlistId: String,
-        val name: String,
-        /** Alle Track-IDs in Playlist-Reihenfolge (auch bei >100 Tracks). */
-        val trackIds: List<String>,
-        /** Metadaten der ersten bis zu 100 Tracks aus dem Embed (Cache). */
-        val knownTracks: Map<String, RemoteTrack>,
-        /** true, wenn die vollständige Liste nicht erreichbar war und nur die Embed-Tracks vorliegen. */
-        val limitedToEmbed: Boolean,
-        /** Cover der Playlist (Spotify-CDN), null wenn nicht vorhanden. */
-        val coverUrl: String? = null
-    )
-
     fun extractPlaylistId(input: String): String? {
         val trimmed = input.trim()
         playlistUrlRegex.find(trimmed)?.let { return it.groupValues[1] }
@@ -70,7 +59,7 @@ object SpotifyRepository {
         return null
     }
 
-    suspend fun fetchPlaylistRef(playlistId: String): PlaylistRef = withContext(Dispatchers.IO) {
+    override suspend fun fetchPlaylistRef(playlistId: String): PlaylistRef = withContext(Dispatchers.IO) {
         val next = fetchNextData(EMBED_PLAYLIST_URL + playlistId, isPlaylist = true)
         val entity = entityOf(next)
         val name = entity.get("name")?.takeIf { !it.isJsonNull }?.asString ?: playlistId

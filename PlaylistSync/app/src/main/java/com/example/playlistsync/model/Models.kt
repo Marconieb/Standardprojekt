@@ -42,7 +42,10 @@ data class PlaylistIndex(
     var lastSynced: String,
     val tracks: MutableList<IndexedTrack>,
     // Cover der Playlist (Spotify-CDN); fehlt bei aelteren Indexen.
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    // Musikquelle des Index (spotify/deezer/soundcloud). Nullable, weil Gson
+    // fehlende Felder aelterer Dateien als null setzt (Kotlin-Default greift dort nicht).
+    val source: String? = null
 )
 
 data class LocalPlaylistSummary(
@@ -52,7 +55,8 @@ data class LocalPlaylistSummary(
     val trackCount: Int,
     // ISO-Zeitstempel des letzten Syncs (leer bei aelteren Indexen).
     val lastSynced: String = "",
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val source: String = "spotify"
 )
 
 sealed class SyncEvent {

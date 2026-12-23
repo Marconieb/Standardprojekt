@@ -106,13 +106,16 @@ fun AppRoot(viewModel: HomeViewModel) {
                             onLinkChanged = viewModel::onLinkChanged,
                             onFormatSelected = viewModel::onFormatSelected,
                             onDownloadClicked = viewModel::onDownloadClicked,
-                            onCancelSync = viewModel::cancelSync
+                            onCancelSync = viewModel::cancelSync,
+                            onSongQueryChanged = viewModel::onSongQueryChanged,
+                            onSearchSongsClicked = viewModel::onSearchSongsClicked,
+                            onDownloadCandidate = viewModel::onDownloadCandidate
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             state = state,
                             onFilterChanged = viewModel::onFilterChanged,
                             onOpen = viewModel::openPlaylist,
-                            onUpdate = viewModel::onUpdateClicked,
+                            onUpdate = { id, src -> viewModel.onUpdateClicked(id, src) },
                             onDelete = viewModel::deletePlaylist,
                             onUpdateAll = viewModel::onUpdateAllClicked,
                             onPickFolder = { folderPicker.launch(null) }
@@ -165,7 +168,7 @@ fun AppRoot(viewModel: HomeViewModel) {
                         isPlaying = playback.isPlaying,
                         onBack = viewModel::closeDetail,
                         onRetryTrack = viewModel::onRetryTrack,
-                        onSyncMissing = { viewModel.onUpdateClicked(detail.spotifyPlaylistId) },
+                        onSyncMissing = { viewModel.onUpdateClicked(detail.spotifyPlaylistId, detail.source) },
                         onPlayTrack = viewModel::onPlayTrack
                     )
                 }

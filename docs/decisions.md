@@ -154,3 +154,11 @@
 - Download: `concurrent_fragment_downloads` 4 -> 8.
 - Design-Uebergaenge: Tab-Wechsel per AnimatedContent (Fade), Detail-Ansicht als Vollbild-Overlay mit Slide von rechts, Player-Overlay bleibt Slide von unten.
 - Emulator-verifiziert: Einstellungen (Fade-Slider, Equalizer-Switch, System-Presets, Bass).
+
+## Weitere Musikquellen und Einzelsong-Suche (Dezember 2026)
+- Quellen-Abstraktion: `PlaylistSource`-Interface + gemeinsames `PlaylistRef`-Modell; `SpotifyRepository` und neues `DeezerRepository` (offene api.deezer.com, ohne Auth, Pagination ueber tracks.next) implementieren es. `PlaylistIndex.source` merkt sich die Quelle (nullable wegen Gson/Altdateien).
+- **SoundCloud** ueber yt-dlp-Direktlinks: `probe_url` in der Bridge liefert Titel/Interpret/Dauer/Thumbnail, Download ohne YouTube-Matching in die Playlist "SoundCloud".
+- **Einzelsong-Suche** ohne Link: Titel/Interpret eingeben, 8 YouTube-Treffer mit Cover/Dauer, "Laden" speichert in "Einzelne Songs".
+- Optik naeher an Spotify: gruener Akzent (#1DB954, onPrimary schwarz), Spotify-Schwarz im Dark Mode, Playlist-Cover gross im Detail-Header mit rundem Play-Button.
+- Emulator-verifiziert: Einzelsong-Suche + Download, Deezer-Playlist (2 Songs), SoundCloud-Track (m4a).
+- Gson-Falle (wichtig): Gson ruft Kotlin-Konstruktoren nicht auf; fehlende Felder alter JSONs sind null, nicht der Kotlin-Default -> nullable Felder + `?: default`.

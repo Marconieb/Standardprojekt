@@ -11,9 +11,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Palette nach apple.com (Light) und Apple-Systemfarben (Dark).
-private val AppleBlue = Color(0xFF0071E3)
-private val AppleBlueDark = Color(0xFF2997FF)
+// Spotify-Optik: kraeftiges Gruen als Akzent, neutrale Apple-Flaechen.
+private val SpotifyGreen = Color(0xFF1DB954)
 private val AppleInk = Color(0xFF1D1D1F)
 private val AppleSecondary = Color(0xFF6E6E73)
 private val AppleSection = Color(0xFFF5F5F7)
@@ -21,8 +20,9 @@ private val AppleOutline = Color(0xFFD2D2D7)
 private val AppleRed = Color(0xFFD70015)
 
 private val AppleLight = lightColorScheme(
-    primary = AppleBlue,
-    onPrimary = Color.White,
+    primary = SpotifyGreen,
+    // Spotify nutzt schwarze Schrift auf Gruen.
+    onPrimary = Color.Black,
     background = Color.White,
     onBackground = AppleInk,
     surface = Color.White,
@@ -36,17 +36,18 @@ private val AppleLight = lightColorScheme(
 )
 
 private val AppleDark = darkColorScheme(
-    primary = AppleBlueDark,
+    primary = SpotifyGreen,
     onPrimary = Color.Black,
-    background = Color.Black,
+    // Spotify-Schwarz statt reinem Schwarz.
+    background = Color(0xFF121212),
     onBackground = Color(0xFFF5F5F7),
-    surface = Color.Black,
+    surface = Color(0xFF121212),
     onSurface = Color(0xFFF5F5F7),
-    surfaceVariant = Color(0xFF1D1D1F),
-    onSurfaceVariant = Color(0xFFA1A1A6),
-    surfaceContainer = Color(0xFF1D1D1F),
-    outline = Color(0xFF424245),
-    outlineVariant = Color(0xFF424245),
+    surfaceVariant = Color(0xFF1E1E1E),
+    onSurfaceVariant = Color(0xFFB3B3B3),
+    surfaceContainer = Color(0xFF1E1E1E),
+    outline = Color(0xFF3E3E3E),
+    outlineVariant = Color(0xFF3E3E3E),
     error = Color(0xFFFF6961)
 )
 

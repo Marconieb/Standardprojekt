@@ -45,6 +45,7 @@ Alle Punkte hier wurden in echter Arbeit verifiziert - nicht aus dem Internet ab
 - KDoc: `raw_*/converted_*` inside a `/** */` comment **terminates the comment at `*/`** - syntax errors far away. Never write `*/` in KDoc.
 - `packaging.resources.excludes += "META-INF/*"` silently removes `META-INF/services/...MainDispatcherFactory` => `Dispatchers.Main` crashes at runtime. Only exclude license/metadata files.
 - Gson + R8: keep model classes and `@SerializedName` fields in `proguard-rules.pro`; verify the class names survive inside the release `.dex`.
+- Gson bypasses Kotlin constructors: missing fields in older JSON files become `null`, **never** the Kotlin default value. Fields that can be absent in old files must be nullable (`String? = null`) and read with `?: default`, otherwise you get `NullPointerException: Parameter specified as non-null is null` at runtime.
 - `signingConfigs` must be declared **before** `buildTypes` in the `android {}` block, otherwise `signingConfigs.findByName("release")` is null.
 - Release keystore and passwords live outside the repo; `local.properties` (gitignored) holds the signing values.
 - A failed `git pull --rebase` mid-way leaves a detached HEAD - `git rebase --abort` then retry with `user.name`/`user.email` set.

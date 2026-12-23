@@ -42,6 +42,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,9 +52,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.playlistsync.model.AudioFormat
+import com.example.playlistsync.download.MatchScorer
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleButtonStyle
 import com.example.playlistsync.ui.theme.AppleSectionHeader
+import com.example.playlistsync.ui.theme.CoverThumb
 import kotlin.math.roundToInt
 
 /** Start-Tab: Spotify-Link einfuegen, Format/Speicherort waehlen, herunterladen. */
@@ -62,8 +67,12 @@ fun StartTab(
     onLinkChanged: (String) -> Unit,
     onFormatSelected: (AudioFormat) -> Unit,
     onDownloadClicked: () -> Unit,
-    onCancelSync: () -> Unit
+    onCancelSync: () -> Unit,
+    onSongQueryChanged: (String) -> Unit,
+    onSearchSongsClicked: () -> Unit,
+    onDownloadCandidate: (MatchScorer.Candidate) -> Unit
 ) {
+    var mode by remember { mutableStateOf(0) } // 0 = Playlist-Link, 1 = Song suchen
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -87,7 +96,43 @@ fun StartTab(
             )
         }
 
-        AppleSectionHeader("Neue Playlist")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            FilterChip(
+                selected = mode == 0,
+                onClick = { mode = 0 },
+                label = { Text("Playlist-Link") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                )
+            )
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = mode == 1,
+                onClick = { mode = 1 },
+                label = { Text("Song suchen") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                )
+            )
+        }
+
+        AppleSectionHeader(if (mode == 0) "Neue Playlist" else "Song suchen")
+
+        if (mode == 1) {
+            SongSearchCard(
+                songQuery = state.songQuery,
+                results = state.searchResults,
+                isSearching = state.isSearching,
+                onSongQueryChanged = onSongQueryChanged,
+                onSearchSongsClicked = onSearchSongsClicked,
+                onDownloadCandidate = onDownloadCandidate
+            )
+        } else {
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -167,6 +212,7 @@ fun StartTab(
                 )
             }
         }
+        }
 
         state.errorMessage?.let { message ->
             Text(
@@ -195,6 +241,80 @@ fun StartTab(
 
         Spacer(Modifier.height(16.dp))
     }
+}
+
+@Composable
+private fun SongSearchCard(
+    songQuery: String,
+    results: List<MatchScorer.Candidate>,
+    isSearching: Boolean,
+    onSongQueryChanged: (String) -> Unit,
+    onSearchSongsClicked: () -> Unit,
+    onDownloadCandidate: (MatchScorer.Candidate) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            OutlinedTextField(
+                value = songQuery,
+                onValueChange = onSongQueryChanged,
+                label = { Text("Titel und Interpret") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            AppleButton(
+                text = if (isSearching) "Suche …" else "Suchen",
+                onClick = onSearchSongsClicked,
+                enabled = !isSearching && songQuery.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            results.forEach { candidate ->
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverThumb(
+                        url = "https://i.ytimg.com/vi/${candidate.videoId}/hqdefault.jpg",
+                        size = 48.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            candidate.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            formatDuration(candidate.durationSec),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { onDownloadCandidate(candidate) }) {
+                        Text("Laden")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDuration(sec: Int?): String {
+    if (sec == null || sec <= 0) return ""
+    return "%d:%02d".format(sec / 60, sec % 60)
 }
 
 @Composable

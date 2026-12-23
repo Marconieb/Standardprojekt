@@ -46,7 +46,7 @@ fun LibraryScreen(
     state: HomeUiState,
     onFilterChanged: (String) -> Unit,
     onOpen: (String) -> Unit,
-    onUpdate: (String) -> Unit,
+    onUpdate: (String, String) -> Unit,
     onDelete: (String) -> Unit,
     onUpdateAll: () -> Unit,
     onPickFolder: () -> Unit
@@ -136,7 +136,7 @@ fun LibraryScreen(
                     playlist = playlist,
                     isBusy = state.isBusy,
                     onOpen = { onOpen(playlist.folderName) },
-                    onUpdate = { onUpdate(playlist.spotifyPlaylistId) },
+                    onUpdate = { onUpdate(playlist.spotifyPlaylistId, playlist.source) },
                     onDelete = { onDelete(playlist.folderName) },
                     modifier = Modifier.animateItem()
                 )

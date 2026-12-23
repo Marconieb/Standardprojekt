@@ -28,12 +28,27 @@ object YtDlpBridge {
         val ext: String
     )
 
+    /** Infos einer direkten Medien-URL (SoundCloud & Co.), gefuellt von probe_url. */
+    data class ProbedMedia(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val duration: Double?,
+        val thumbnail: String
+    )
+
     /** Wird aus Python per progress_listener.onProgress(...) aufgerufen - Name muss exakt passen. */
     interface ProgressListener {
         fun onProgress(status: String, downloadedBytes: Long, totalBytes: Long)
     }
 
     private fun module(): PyObject = Python.getInstance().getModule("ytdlp_bridge")
+
+    /** Liest Metadaten einer direkten Medien-URL (z. B. SoundCloud-Link). */
+    suspend fun probeUrl(url: String): ProbedMedia = withContext(Dispatchers.IO) {
+        val json = module().callAttr("probe_url", url).toString()
+        gson.fromJson(json, ProbedMedia::class.java)
+    }
 
     suspend fun searchCandidates(query: String, limit: Int = 5): List<MatchScorer.Candidate> =
         withContext(Dispatchers.IO) {

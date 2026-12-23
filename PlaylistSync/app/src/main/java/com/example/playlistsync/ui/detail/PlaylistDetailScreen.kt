@@ -18,9 +18,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,28 +79,42 @@ fun PlaylistDetailScreen(
     ) {
         item {
             Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth()) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
                 }
+            }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                CoverThumb(detail.coverUrl, size = 96.dp)
+                Spacer(Modifier.height(12.dp))
                 Text(
                     detail.name,
                     style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
+                    textAlign = TextAlign.Center
                 )
-                // Symmetrie: gleiche Breite wie der Back-Button.
-                Spacer(Modifier.width(48.dp))
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${selectedFormat.label} · Zuletzt aktualisiert: ${formatTimestamp(detail.lastSynced)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                if (detail.tracks.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    FilledIconButton(
+                        onClick = { onPlayTrack(detail.tracks.first()) },
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = "Alle abspielen",
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
             }
-            Text(
-                "${selectedFormat.label} · Zuletzt aktualisiert: ${formatTimestamp(detail.lastSynced)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
 
         item {
