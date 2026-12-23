@@ -1,0 +1,227 @@
+package com.example.playlistsync.ui.detail
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.playlistsync.model.AudioFormat
+import com.example.playlistsync.ui.home.PlaylistDetailState
+
+/**
+ * Screen 3: Detail einer heruntergeladenen Playlist.
+ * Status je Song: ok (lokal vorhanden), fehlend (in Spotify, nicht lokal),
+ * veraltet (lokal, aber nicht mehr in Spotify - wird beim nächsten Update gelöscht).
+ */
+@Composable
+fun PlaylistDetailScreen(
+    detail: PlaylistDetailState,
+    isBusy: Boolean,
+    selectedFormat: AudioFormat,
+    progressCurrent: Int,
+    progressTotal: Int,
+    currentSong: String?,
+    statusLines: List<String>,
+    onBack: () -> Unit,
+    onRetryTrack: (String) -> Unit,
+    onSyncMissing: () -> Unit
+) {
+    val localIds = detail.tracks.map { it.spotifyTrackId }.toSet()
+    val remote = detail.remoteIds
+    val missing = if (remote != null) remote.filter { it !in localIds } else emptyList()
+    val stale = if (remote != null) detail.tracks.filter { it.spotifyTrackId !in remote } else emptyList()
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    detail.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                "${selectedFormat.label} · Zuletzt aktualisiert: ${detail.lastSynced.ifBlank { "unbekannt" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    if (detail.isLoadingRemote) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.width(16.dp).height(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Vergleiche mit Spotify …", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (detail.remoteError != null) {
+                        Text(
+                            "Spotify-Vergleich nicht möglich: ${detail.remoteError}",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (remote != null) {
+                        Text(
+                            "${detail.tracks.size} lokal · ${missing.size} fehlen · ${stale.size} veraltet",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+
+                    if (isBusy) {
+                        Spacer(Modifier.height(12.dp))
+                        if (progressTotal > 0) {
+                            val fraction by animateFloatAsState(
+                                targetValue = (progressCurrent.toFloat() / progressTotal.toFloat()).coerceIn(0f, 1f),
+                                label = "detailProgress"
+                            )
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        currentSong?.let {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (missing.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        FilledTonalButton(onClick = onSyncMissing, enabled = !isBusy) {
+                            Text("${missing.size} fehlende Songs nachladen")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (missing.isNotEmpty()) {
+            item { SectionHeader("Fehlende Songs (in Spotify, nicht lokal)") }
+            items(missing) { trackId ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        trackId,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = { onRetryTrack(trackId) }, enabled = !isBusy) {
+                        Text("Laden")
+                    }
+                }
+            }
+        }
+
+        if (stale.isNotEmpty()) {
+            item {
+                Text(
+                    "${stale.size} Songs sind nicht mehr in Spotify und werden beim nächsten Update gelöscht.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(8.dp))
+            SectionHeader("Lokale Songs (${detail.tracks.size})")
+        }
+
+        items(detail.tracks, key = { it.spotifyTrackId }) { track ->
+            Column(modifier = Modifier.fillMaxWidth().animateItem().padding(vertical = 4.dp)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (statusLines.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+                SectionHeader("Protokoll")
+            }
+            items(statusLines.takeLast(30)) { line ->
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}

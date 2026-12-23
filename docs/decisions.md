@@ -1,0 +1,99 @@
+# Entscheidungen & verifizierte Fakten (Stand: Dezember 2026)
+
+## Build-Konfiguration
+- AGP `8.13.2` (max. API 36.1, Gradle 8.13, JDK 17, R8 8.13.19 → Kotlin 2.3) +
+  Kotlin `2.3.21` + Compose-Compiler `2.3.21` + Gradle-Wrapper `8.13`.
+- Compose BOM `2026.06.01` (UI 1.11.4, material3 1.4.0): `minCompileSdk 35`, `minAGP 8.6.0`.
+  Compose 1.12.x verlangt `compileSdk 37` + AGP 9.1+ → bewusst nicht gewählt.
+- `activity-compose 1.12.4`: `minCompileSdk 36`, `minAGP 8.9.1`;
+  `lifecycle-* 2.10.0`: `minCompileSdk 35`, `minAGP 8.6.0`.
+- Chaquopy `17.2.0` (AGP 7.3–9.5, Python 3.10–3.15, Top-Level-`chaquopy {}`-DSL).
+  Python `3.14` (lokal `py -3.14`, `buildPython` muss Major.Minor matchen); yt-dlp `>=3.11`, reines Python-Wheel.
+- FFmpeg `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` (Maven Central):
+  `libmp3lame`, `flac`, `pcm_s16le`, `com.arthenica.ffmpegkit.*`, 16-KB-Alignment, `minSdk 24`, LGPLv3.
+  `ffmpeg-kit-free:6.0.4` hat **keinen** MP3-Encoder; `6.1.2` existiert nicht.
+- Kein JDK / kein Android SDK / kein Gradle auf diesem Rechner → kein echter Build/Sync hier.
+
+## Spotify-Quelle (Entscheidung des Nutzers)
+- **Keine** offizielle Web API, **keine** Client-ID/Secret, **kein** Premium, **kein** Login.
+- Grund: Personal-Tier verlangt Premium für den *App-Besitzer* (live: Token 200, Endpunkte 403
+  „Active premium subscription required for the owner of the app“); der Nutzer will das nicht.
+- Umsetzung: öffentliches Embed-HTML + anonymer, serverseitig ausgelieferter Token +
+  `spclient.wg.spotify.com/playlist/v2/playlist/{id}` für die **vollständige** Track-Liste
+  (kein 100er-Limit mehr), Metadaten für Tracks >100 lazy über `/embed/track/{id}`.
+- Nicht verwendet: `open.spotify.com/get_access_token` (403/Policy-Fehler),
+  `api-partner.spotify.com` mit TOTP/Client-Token-Impersonation (Policy-Umgehung, nicht wartbar).
+- Automatischer Abgleich beim App-Start ist **nicht** umzusetzen (Fehler in der ursprünglichen .docx-Spezifikation).
+
+## Weitere Beschlüsse
+- `local.properties` enthält nur `sdk.dir` (Android Studio ergänzt es); keine Secrets in der APK.
+- Status/Fortschritt (Screen 2 der Spezifikation) wird umgesetzt: Gesamtfortschrittsbalken,
+  aktueller Song, scrollbares Log je Song-Phase.
+- Vorläufig offen: `youtube_id` in `playlist_index.json`, Buttons „Öffnen“/„Löschen“,
+  Einbindung von `yt-dlp-ejs` + JS-Runtime für vollständige YouTube-Unterstützung.
+
+## Agent-Setup (Dezember 2026)
+- 8 Skills aus dem Internet (android/skills, chrisbanes/skills) + 4 Projekt-Skills
+  (`fast-workflow`, `playlistsync-build-check`, `playlistsync-spotify-embed`, `jarvis-voice`).
+- `.opencode/opencode.json`: Commands `/deps`, `/playlist`, `/verify`, `/talk`.
+- Automatischer Modell-Fallback: `mino29/opencode-model-fallback` (OpenCode V2,
+  global unter `~/.config/opencode/plugins/`), Chain aller 10 kostenlosen
+  `opencode/*`-Modelle in `~/.config/opencode/model-fallback.json`. Deckt auch
+  den nicht-retrybaren Free-Tier-Quota-Fehler `provider.quota` über das
+  Event-Stream-Format ab (Switch + Resume derselben Turn).
+- Jarvis-Sprachmodus: Skill `jarvis-voice` (adaptiert von `globalcaos/jarvis-voice`
+  für Windows SAPI de-DE; TTS „Microsoft Hedda Desktop“, STT
+  „MS-1031-80-DESK“). Skripte `jarvis.ps1`, `jarvis-listen.ps1` live getestet.
+- STT-Upgrade (Option 3): `faster-whisper 1.2.1` + Modell `base` int8 CPU,
+  `tools/jarvis_stt.py` (NumPy-Array statt `av.decode_audio` wegen API-Konflikt),
+  `tools/jarvis_record.py` (WinMM/waveIn). Erkannte „Kannst du mich hören?“
+  exakt, wo SAPI nur „Mir“ hörte. `JARVIS_STT_MODEL=small` für mehr Genauigkeit.
+- **Modell-Routing nach Aufwand:** Schnellstes freies Modell
+  `opencode/nemotron-3.5-lightning-free` für Antworten, `/talk`, einfache
+  Aufgaben und Skript-Commands (`build`, `jarvis`, `runner`, `steps: 3–6`);
+  stärkere/langsamer Modelle für rechenintensive Arbeit (`heavy`:
+  `subq-savant-1.4-free`, `general`: `muse-ember-1.1-free`, `reviewer`:
+  `deepseek-v4.1-flash-free`, `/deep`). Rollen-Skills `delegation`,
+  `orchestrate`, `lead-task`, `implement-with-subagents`, `to-plan`, `sharpen`
+  aus `chrisbanes/skills` installiert. Fallback-Plugin mit
+  `restoreChainHeadOnNewPrompt: false`, damit Agent-/Command-Modelle nicht
+  überschrieben werden.
+
+## Quellen
+- https://chaquo.com/chaquopy/doc/current/android.html · versions.html · changelog.html
+- https://developer.android.com/build/releases/agp-8-13-0-release-notes · https://kotlinlang.org/docs/gradle-configure-project.html
+- https://developer.android.com/build/kotlin-support
+- https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers.md
+- https://opencode.ai/docs/skills/ · https://opencode.ai/docs/config/
+- https://developer.android.com/tools/agents/android-skills · https://github.com/android/skills · https://github.com/chrisbanes/skills
+
+## Statischer Code-Review PlaylistSync (Dezember 2026)
+- `packaging.resources.excludes` darf **nicht** `META-INF/*` pauschal ausschließen: damit verschwindet auch `META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory` und `Dispatchers.Main` stürzt zur Laufzeit ab. Nur Lizenz-/Metadaten-Dateien ausschließen.
+- `abiFilters` = `arm64-v8a` + `x86_64` (Emulator); ffmpeg-kit-audio 8.1.9 enthält beide ABIs (im AAR verifiziert), Chaquopy unterstützt beide.
+- SAF-Dateizugriffe (`listPlaylistFolders`, `PlaylistIndexStore.load`, `persistTreeUri`) laufen im `HomeViewModel` auf `Dispatchers.IO`, nie auf dem Main-Thread.
+- `newIds.distinct()` vor dem Download: Embed-Fallback kann Duplikate liefern.
+- Dateinamen werden auf 120 Zeichen begrenzt; bei Kollision wird die Track-ID angehängt, damit ein Song einen anderen nicht überschreibt.
+- `ytdlp_bridge.py` castet `duration` auf `int` (Gson erwartet `Int?`, yt-dlp liefert teils Float).
+
+## Vollendung PlaylistSync (Dezember 2026)
+- Detail-Screen (Spec Screen 3): lokale Songs, Abgleich mit Spotify (ok/fehlend/veraltet), Einzel-Retry via `PlaylistSyncManager.syncSingleTrack`, L?schen mit Best?tigungsdialog.
+- **Sicherheitsregel gegen Datenverlust:** Bei `limitedToEmbed` (spclient ausgefallen, nur <=100 Tracks lesbar) wird die L?schphase ?bersprungen und im Detail kein Vergleich angezeigt - sonst w?rde ein tempor?rer Spotify-Ausfall alle Songs jenseits der ersten 100 l?schen.
+- Foreground-Service (`SyncForegroundService`, `dataSync`) h?lt lange Syncs am Leben; POST_NOTIFICATIONS optional.
+- `youtube_id` wird im Playlist-Index gespeichert (Spec-Datenmodell).
+- Matcher: Kern-Titel-Variante bei Suffix-Zus?tzen (Remastered/Soundtrack) mitbewerten - live 8/8 zugeordnet.
+- Sicherheit: min. Permissions (ACCESS_NETWORK_STATE entfernt), `allowBackup=false`, `usesCleartextTraffic=false`, R8 im Release mit Gson-Keep-Regeln.
+- Design: `safeDrawingPadding` (edge-to-edge), Dynamic Color ab Android 12, Adaptive Icon, Material-Icons, Compose-Animationen (Statuspanel/Progress/Listen).
+- Live-Tests: `tools/test_ytdlp.py` f?hrt die echte Python-Bridge gegen YouTube aus (Suche, Int-Cast, Matching, Download).
+
+## Echter Build + Emulator-Test (Dezember 2026)
+- Build-Umgebung vorhanden: JDK 17 (Eclipse Adoptium) + Android SDK 36 + Android Studio. `gradlew assembleDebug` und `assembleRelease` (R8, Lint-Vital) laufen gruen; Release-APK 88,5 MB, Gson-Klassen per Keep-Regeln erhalten.
+- Emulator (API 37, x86_64, WHPX) komplett getestet: SAF-Speicherort (persistiert), Spotify-Reader (mit Retry bei 504), YouTube-Suche/Download/MP3-Konvertierung/SAF-Schreiben/Index, Detail-Ansicht (2 lokal/3 fehlen), Einzel-Retry, inkrementelles Update (nur fehlende Tracks), Loeschen (Ordner endgueltig entfernt).
+- Spotify-Gateway liefert im Emulator sporadisch HTTP 504 -> `httpGet` wiederholt 5xx bis zu 3x mit Backoff.
+- yt-dlp-Suche: `extract_flat: in_playlist` liefert id/title/duration von der Suchseite (live geprueft) -> ~5x schneller als volle Extraktion aller Kandidaten, Matching unveraendert 3/3.
+- versionName auf 1.0.0 gesetzt.
+- Offen (nur auf echtem Geraet pruefbar): Notification des Foreground-Service, Download-Geschwindigkeit ohne Emulator-Bremse.
+
+## Design- und Security-Skills (Dezember 2026)
+- `apple-design` (npx skills add dickwu/apple-design-skill, installiert unter `.agents/skills`) und `app-security-review` (vom Desktop nach `.opencode/skills/app-security-review` verschoben) sind aktiv.
+- UI nach Apple-HIG-Fundamentals auf Material 3 uebertragen: klare Hierarchie (Titel + Untertitel, Sektionen), korrekte deutsche Umlaute, destruktive Aktion (Loeschen) in Fehlerfarbe mit Bestaetigungsdialog, einladender Empty State, Zurueck als IconButton mit contentDescription, einheitliche Abstaende.
+- Sicherheit: yt-dlp versionsgepinnt, HTTPS im HTTP-Client erzwungen, `docs/security-review.md` mit Pruefbereichen/Befunden angelegt.

@@ -1,0 +1,4 @@
+<resources>
+    <!-- Dark-Mode-Fensterhintergrund: verhindert weisses Aufblitzen beim Start. -->
+    <style name="Theme.PlaylistSync" parent="android:Theme.Material.NoActionBar" />
+</resources>

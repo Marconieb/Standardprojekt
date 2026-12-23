@@ -1,0 +1,15 @@
+# Gradle/Build
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Lokale Maschinen-Konfiguration (SDK-Pfad)
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store

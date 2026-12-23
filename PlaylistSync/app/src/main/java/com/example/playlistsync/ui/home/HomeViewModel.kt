@@ -1,0 +1,321 @@
+package com.example.playlistsync.ui.home
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.playlistsync.model.AudioFormat
+import com.example.playlistsync.model.IndexedTrack
+import com.example.playlistsync.model.LocalPlaylistSummary
+import com.example.playlistsync.model.SyncEvent
+import com.example.playlistsync.spotify.SpotifyRepository
+import com.example.playlistsync.storage.PlaylistIndexStore
+import com.example.playlistsync.storage.StorageManager
+import com.example.playlistsync.sync.PlaylistSyncManager
+import com.example.playlistsync.sync.SyncForegroundService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val MAX_STATUS_LINES = 300
+private const val SETTINGS_PREFS = "playlist_sync_settings"
+private const val KEY_DEFAULT_FORMAT = "default_format"
+
+/** Detail-Ansicht einer bereits heruntergeladenen Playlist (Screen 3). */
+data class PlaylistDetailState(
+    val folderName: String,
+    val name: String,
+    val spotifyPlaylistId: String,
+    val lastSynced: String,
+    val tracks: List<IndexedTrack>,
+    /** IDs der aktuellen Spotify-Playlist; null = noch nicht geladen oder Fehler. */
+    val remoteIds: Set<String>? = null,
+    val isLoadingRemote: Boolean = false,
+    val remoteError: String? = null
+)
+
+data class HomeUiState(
+    val linkInput: String = "",
+    val selectedFormat: AudioFormat = AudioFormat.MP3,
+    val hasStorageFolder: Boolean = false,
+    val localPlaylists: List<LocalPlaylistSummary> = emptyList(),
+    val isBusy: Boolean = false,
+    val progressCurrent: Int = 0,
+    val progressTotal: Int = 0,
+    val currentSong: String? = null,
+    val statusLines: List<String> = emptyList(),
+    val errorMessage: String? = null,
+    val detailPlaylist: PlaylistDetailState? = null
+)
+
+class HomeViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val _uiState = MutableStateFlow(HomeUiState(selectedFormat = loadDefaultFormat()))
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    init {
+        refreshStorageState()
+        refreshLocalPlaylists()
+    }
+
+    fun onLinkChanged(value: String) {
+        _uiState.update { it.copy(linkInput = value, errorMessage = null) }
+    }
+
+    fun onFormatSelected(format: AudioFormat) {
+        prefs().edit().putString(KEY_DEFAULT_FORMAT, format.name).apply()
+        _uiState.update { it.copy(selectedFormat = format) }
+    }
+
+    fun onStorageFolderPicked(uri: Uri) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { StorageManager.persistTreeUri(getApplication(), uri) }
+            refreshStorageState()
+            refreshLocalPlaylists()
+        }
+    }
+
+    private fun refreshStorageState() {
+        // SAF-Zugriffe nie auf dem Main-Thread: SharedPreferences + Binder-Calls.
+        viewModelScope.launch {
+            val hasFolder = withContext(Dispatchers.IO) {
+                StorageManager.getRootTreeUri(getApplication()) != null
+            }
+            _uiState.update { it.copy(hasStorageFolder = hasFolder) }
+        }
+    }
+
+    fun refreshLocalPlaylists() {
+        // Liest pro Playlist-Ordner eine JSON-Datei über SAF – im Hintergrund.
+        viewModelScope.launch {
+            val summaries = withContext(Dispatchers.IO) {
+                val context = getApplication<Application>()
+                StorageManager.listPlaylistFolders(context).mapNotNull { folder: DocumentFile ->
+                    val index = PlaylistIndexStore.load(context, folder) ?: return@mapNotNull null
+                    LocalPlaylistSummary(
+                        folderName = folder.name ?: index.name,
+                        spotifyPlaylistId = index.spotifyPlaylistId,
+                        name = index.name,
+                        trackCount = index.tracks.size
+                    )
+                }
+            }
+            _uiState.update { it.copy(localPlaylists = summaries) }
+        }
+    }
+
+    // --- Detail-Ansicht -------------------------------------------------------
+
+    fun openPlaylist(folderName: String) {
+        loadDetail(folderName)
+    }
+
+    fun closeDetail() {
+        _uiState.update { it.copy(detailPlaylist = null) }
+    }
+
+    private fun loadDetail(folderName: String) {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val index = withContext(Dispatchers.IO) {
+                StorageManager.getRootDocumentFile(context)?.findFile(folderName)
+                    ?.takeIf { it.isDirectory }
+                    ?.let { PlaylistIndexStore.load(context, it) }
+            }
+            if (index == null) {
+                _uiState.update {
+                    it.copy(
+                        detailPlaylist = PlaylistDetailState(
+                            folderName = folderName, name = folderName, spotifyPlaylistId = "",
+                            lastSynced = "", tracks = emptyList(), remoteError = "Playlist-Index nicht lesbar."
+                        )
+                    )
+                }
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    detailPlaylist = PlaylistDetailState(
+                        folderName = folderName,
+                        name = index.name,
+                        spotifyPlaylistId = index.spotifyPlaylistId,
+                        lastSynced = index.lastSynced,
+                        tracks = index.tracks.toList()
+                    )
+                )
+            }
+            loadRemoteIds(index.spotifyPlaylistId)
+        }
+    }
+
+    /** Vergleicht den lokalen Index mit der aktuellen Spotify-Playlist (Status ok/fehlend/veraltet). */
+    private fun loadRemoteIds(playlistId: String) {
+        if (playlistId.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(detailPlaylist = it.detailPlaylist?.copy(isLoadingRemote = true, remoteError = null))
+            }
+            try {
+                val ref = SpotifyRepository.fetchPlaylistRef(playlistId)
+                _uiState.update {
+                    it.copy(
+                        detailPlaylist = it.detailPlaylist?.copy(
+                            // Bei unvollstaendiger Liste keinen Vergleich anzeigen -
+                            // sonst wirken lokal vorhandene Songs faelschlich "veraltet".
+                            remoteIds = if (ref.limitedToEmbed) null else ref.trackIds.toSet(),
+                            remoteError = if (ref.limitedToEmbed)
+                                "Nur die ersten ${ref.trackIds.size} Tracks von Spotify erreichbar - kein vollstaendiger Vergleich."
+                            else null,
+                            isLoadingRemote = false
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        detailPlaylist = it.detailPlaylist?.copy(
+                            remoteError = e.message ?: "Spotify nicht erreichbar.",
+                            isLoadingRemote = false
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun deletePlaylist(folderName: String) {
+        if (_uiState.value.isBusy) return
+        val context = getApplication<Application>()
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                StorageManager.getRootDocumentFile(context)?.findFile(folderName)?.delete() ?: false
+            }
+            if (_uiState.value.detailPlaylist?.folderName == folderName) {
+                _uiState.update { it.copy(detailPlaylist = null) }
+            }
+            if (!deleted) appendLine("Loeschen fehlgeschlagen: $folderName")
+            refreshLocalPlaylists()
+        }
+    }
+
+    fun onRetryTrack(trackId: String) {
+        val detail = _uiState.value.detailPlaylist ?: return
+        if (_uiState.value.isBusy) return
+        val context = getApplication<Application>()
+        _uiState.update {
+            it.copy(isBusy = true, errorMessage = null, statusLines = emptyList(), currentSong = null)
+        }
+        SyncForegroundService.start(context, "Lade fehlenden Song nach...")
+        viewModelScope.launch {
+            try {
+                PlaylistSyncManager.syncSingleTrack(
+                    context, detail.spotifyPlaylistId, trackId, _uiState.value.selectedFormat
+                ) { appendEvent(it) }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
+                appendLine("Fehler: ${e.message}")
+            } finally {
+                SyncForegroundService.stop(context)
+                _uiState.update { it.copy(isBusy = false, currentSong = null) }
+                refreshLocalPlaylists()
+                _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
+            }
+        }
+    }
+
+    // --- Download / Update ----------------------------------------------------
+
+    fun onDownloadClicked() {
+        val link = _uiState.value.linkInput
+        val playlistId = SpotifyRepository.extractPlaylistId(link)
+        if (playlistId == null) {
+            _uiState.update {
+                it.copy(errorMessage = "Das sieht nicht nach einem gueltigen oeffentlichen Spotify-Playlist-Link aus.")
+            }
+            return
+        }
+        if (!_uiState.value.hasStorageFolder) {
+            _uiState.update { it.copy(errorMessage = "Bitte zuerst einen Speicherort auswaehlen.") }
+            return
+        }
+        startSync(playlistId)
+    }
+
+    fun onUpdateClicked(playlistId: String) {
+        startSync(playlistId)
+    }
+
+    private fun startSync(playlistId: String) {
+        if (_uiState.value.isBusy) return
+        val context = getApplication<Application>()
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                progressCurrent = 0,
+                progressTotal = 0,
+                currentSong = null,
+                statusLines = listOf("Sync gestartet..."),
+                errorMessage = null
+            )
+        }
+        // Foreground-Service: Android darf den Prozess sonst mitten im Sync beenden.
+        SyncForegroundService.start(context, "Synchronisiere Playlist...")
+        viewModelScope.launch {
+            try {
+                PlaylistSyncManager.sync(context, playlistId, _uiState.value.selectedFormat) { event ->
+                    appendEvent(event)
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
+                appendLine("Fehler: ${e.message}")
+            } finally {
+                SyncForegroundService.stop(context)
+                _uiState.update { it.copy(isBusy = false, currentSong = null) }
+                refreshLocalPlaylists()
+                _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
+            }
+        }
+    }
+
+    private fun appendLine(line: String) {
+        _uiState.update { state ->
+            val lines = (state.statusLines + line).takeLast(MAX_STATUS_LINES)
+            state.copy(statusLines = lines)
+        }
+    }
+
+    private fun appendEvent(event: SyncEvent) {
+        when (event) {
+            is SyncEvent.Status -> {
+                appendLine(event.message)
+                SyncForegroundService.update(getApplication(), event.message)
+            }
+            is SyncEvent.SongStatus -> {
+                appendLine("(${event.index}/${event.total}) ${event.title} – ${event.phase.label}")
+                SyncForegroundService.update(getApplication(), "(${event.index}/${event.total}) ${event.title}")
+                _uiState.update {
+                    it.copy(
+                        progressCurrent = event.index,
+                        progressTotal = event.total,
+                        currentSong = "${event.title} – ${event.phase.label}"
+                    )
+                }
+            }
+            SyncEvent.Finished -> appendLine("Fertig.")
+        }
+    }
+
+    private fun prefs() = getApplication<Application>()
+        .getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+
+    private fun loadDefaultFormat(): AudioFormat {
+        val stored = prefs().getString(KEY_DEFAULT_FORMAT, null)
+        return AudioFormat.entries.firstOrNull { it.name == stored } ?: AudioFormat.MP3
+    }
+}

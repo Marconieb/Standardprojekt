@@ -1,0 +1,66 @@
+package com.example.playlistsync.model
+
+enum class AudioFormat(val extension: String, val label: String) {
+    MP3("mp3", "MP3 (320 kbps)"),
+    WAV("wav", "WAV"),
+    FLAC("flac", "FLAC")
+}
+
+data class RemoteTrack(
+    val spotifyTrackId: String,
+    val title: String,
+    val artist: String,
+    val durationMs: Long
+)
+
+data class RemotePlaylist(
+    val spotifyPlaylistId: String,
+    val name: String,
+    val tracks: List<RemoteTrack>
+)
+
+data class IndexedTrack(
+    val spotifyTrackId: String,
+    val title: String,
+    val artist: String,
+    val durationMs: Long,
+    val filename: String,
+    // YouTube-Video-ID des gewaehlten Treffers (Spec-Datenmodell "youtube_id").
+    // Nullable, weil aeltere playlist_index.json das Feld noch nicht enthaelt.
+    val youtubeId: String? = null
+)
+
+data class PlaylistIndex(
+    val spotifyPlaylistId: String,
+    val name: String,
+    var lastSynced: String,
+    val tracks: MutableList<IndexedTrack>
+)
+
+data class LocalPlaylistSummary(
+    val folderName: String,
+    val spotifyPlaylistId: String,
+    val name: String,
+    val trackCount: Int
+)
+
+sealed class SyncEvent {
+    data class Status(val message: String) : SyncEvent()
+
+    enum class Phase(val label: String) {
+        SUCHEN("wird gesucht"),
+        LADEN("wird geladen"),
+        KONVERTIEREN("wird konvertiert"),
+        FERTIG("fertig"),
+        FEHLGESCHLAGEN("fehlgeschlagen")
+    }
+
+    data class SongStatus(
+        val index: Int,
+        val total: Int,
+        val title: String,
+        val phase: Phase
+    ) : SyncEvent()
+
+    data object Finished : SyncEvent()
+}

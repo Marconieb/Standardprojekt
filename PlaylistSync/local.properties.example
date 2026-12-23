@@ -1,0 +1,8 @@
+# Kopiere diese Datei zu "local.properties" (gleiches Verzeichnis) und trage
+# ggf. deinen Android-SDK-Pfad ein. Android Studio ergänzt "sdk.dir" meist
+# automatisch. local.properties ist in .gitignore ausgeschlossen.
+
+sdk.dir=/pfad/zu/deinem/Android/Sdk
+
+# Keine Spotify-Zugangsdaten noetig: Die App liest oeffentliche Playlists
+# ueber die oeffentliche Embed-Seite (spotify/SpotifyRepository.kt).
