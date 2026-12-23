@@ -1,12 +1,13 @@
 package com.example.playlistsync.player
 
+import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.example.playlistsync.model.IndexedTrack
 import com.example.playlistsync.storage.StorageManager
 import kotlinx.coroutines.CoroutineScope
@@ -22,9 +23,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Zentraler Musik-Player (Media3/ExoPlayer) fuer die ganze App.
- * Lebt als Singleton in [com.example.playlistsync.PlaylistSyncApp], damit die
- * Wiedergabe Activity-/Screen-Wechsel ueberlebt.
+ * Zentrale Player-Steuerung fuer die UI. Verbindet sich als MediaController mit
+ * [PlaybackService] (MediaSessionService) - dadurch laeuft die Wiedergabe auch
+ * im Hintergrund weiter und erscheint in der Benachrichtigung/Sperrbildschirm.
+ *
+ * Lebt als Singleton in [com.example.playlistsync.PlaylistSyncApp].
  */
 data class PlaybackState(
     val track: IndexedTrack? = null,
@@ -53,39 +56,41 @@ class PlaybackController(context: Context) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
-    private val player: ExoPlayer = ExoPlayer.Builder(appContext).build().apply {
-        setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build(),
-            true
-        )
-        addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _state.update { it.copy(isPlaying = isPlaying) }
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    // ExoPlayer hat den Song zu Ende gespielt -> naechsten starten
-                    // (oder den Song wiederholen, wenn Repeat ONE aktiv ist).
-                    advanceAutomatically()
-                }
-            }
-        })
-    }
+    private var controller: MediaController? = null
 
     init {
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        future.addListener({
+            try {
+                controller = future.get().also { c ->
+                    c.addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            _state.update { it.copy(isPlaying = isPlaying) }
+                        }
+
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_ENDED) {
+                                // Song zu Ende: naechsten starten oder wiederholen.
+                                advanceAutomatically()
+                            }
+                        }
+                    })
+                }
+            } catch (e: Exception) {
+                // Service nicht verfuegbar - UI zeigt dann keinen laufenden Player.
+            }
+        }, ContextCompat.getMainExecutor(appContext))
+
         // Position fuer Seekbar & Anzeige regelmaessig aktualisieren.
         scope.launch {
             while (isActive) {
-                val s = _state.value
-                if (s.track != null) {
+                val c = controller
+                if (c != null && _state.value.track != null) {
                     _state.update {
                         it.copy(
-                            positionMs = player.currentPosition.coerceAtLeast(0),
-                            durationMs = player.duration.takeIf { d -> d > 0 } ?: it.durationMs
+                            positionMs = c.currentPosition.coerceAtLeast(0),
+                            durationMs = c.duration.takeIf { d -> d > 0 } ?: it.durationMs
                         )
                     }
                 }
@@ -104,25 +109,27 @@ class PlaybackController(context: Context) {
     }
 
     fun togglePlayPause() {
+        val c = controller ?: return
         if (_state.value.track == null) return
-        if (player.isPlaying) player.pause() else player.play()
+        if (c.isPlaying) c.pause() else c.play()
     }
 
     fun seekTo(ms: Long) {
-        val duration = player.duration.coerceAtLeast(0)
-        player.seekTo(ms.coerceIn(0, duration))
+        val c = controller ?: return
+        val duration = c.duration.coerceAtLeast(0)
+        c.seekTo(ms.coerceIn(0, duration))
         _state.update { it.copy(positionMs = ms) }
     }
 
     fun seekBy(deltaMs: Long) {
-        seekTo(player.currentPosition + deltaMs)
+        seekTo((controller?.currentPosition ?: 0) + deltaMs)
     }
 
     fun next() {
         val s = _state.value
         if (s.queue.isEmpty()) return
-        val idx = nextIndex(s, manual = true) ?: run {
-            player.pause()
+        val idx = nextIndex(s) ?: run {
+            controller?.pause()
             return
         }
         _state.update { it.copy(queueIndex = idx) }
@@ -131,7 +138,7 @@ class PlaybackController(context: Context) {
 
     fun previous() {
         // Wie bei Spotify: erst an den Anfang des Songs, dann zum vorherigen.
-        if (player.currentPosition > 3_000) {
+        if ((controller?.currentPosition ?: 0) > 3_000) {
             seekTo(0)
             return
         }
@@ -150,8 +157,7 @@ class PlaybackController(context: Context) {
             else -> PlaybackState.Repeat.OFF
         }
         _state.update { it.copy(repeatMode = next) }
-        player.repeatMode =
-            if (next == PlaybackState.Repeat.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        applyPlayerRepeatMode()
     }
 
     fun toggleShuffle() {
@@ -159,15 +165,19 @@ class PlaybackController(context: Context) {
     }
 
     fun stop() {
-        player.stop()
+        controller?.stop()
         _state.update { PlaybackState(repeatMode = it.repeatMode, shuffle = it.shuffle) }
     }
 
-    fun release() {
-        player.release()
-    }
-
     // --- intern ---------------------------------------------------------------
+
+    private fun applyPlayerRepeatMode() {
+        // Nur ONE an den Player geben: er hat immer genau ein MediaItem, ein
+        // REPEAT_MODE_ALL wuerde sonst ebenfalls denselben Song wiederholen.
+        controller?.repeatMode =
+            if (_state.value.repeatMode == PlaybackState.Repeat.ONE) Player.REPEAT_MODE_ONE
+            else Player.REPEAT_MODE_OFF
+    }
 
     private fun loadCurrent() {
         val s = _state.value
@@ -181,33 +191,41 @@ class PlaybackController(context: Context) {
                     ?.findFile(track.filename)
                     ?.uri
             }
+            val c = awaitController() ?: return@launch
             if (uri == null) {
                 _state.update { it.copy(isPlaying = false) }
                 return@launch
             }
-            player.setMediaItem(MediaItem.fromUri(uri))
-            player.repeatMode =
-                if (_state.value.repeatMode == PlaybackState.Repeat.ONE) Player.REPEAT_MODE_ONE
-                else Player.REPEAT_MODE_OFF
-            player.prepare()
-            player.play()
+            c.setMediaItem(MediaItem.fromUri(uri))
+            applyPlayerRepeatMode()
+            c.prepare()
+            c.play()
         }
+    }
+
+    /** Wartet kurz, bis die MediaController-Verbindung steht (Service startet asynchron). */
+    private suspend fun awaitController(): MediaController? {
+        repeat(50) {
+            controller?.let { return it }
+            delay(100)
+        }
+        return controller
     }
 
     private fun advanceAutomatically() {
         val s = _state.value
         if (s.repeatMode == PlaybackState.Repeat.ONE) {
-            player.seekTo(0)
-            player.play()
+            controller?.seekTo(0)
+            controller?.play()
             return
         }
-        val idx = nextIndex(s, manual = false) ?: return
+        val idx = nextIndex(s) ?: return
         _state.update { it.copy(queueIndex = idx) }
         loadCurrent()
     }
 
     /** Naechster Index; null = Ende ohne Wiederholung. */
-    private fun nextIndex(s: PlaybackState, manual: Boolean): Int? {
+    private fun nextIndex(s: PlaybackState): Int? {
         if (s.queue.isEmpty()) return null
         if (s.shuffle && s.queue.size > 1) {
             return (s.queue.indices - s.queueIndex).random()

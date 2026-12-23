@@ -140,3 +140,9 @@
 - Account: Credential Manager (androidx.credentials 1.6.0 + googleid 1.2.1) fuer Sign in with Google - braucht die Web-Client-ID im Google-Cloud-Projekt des Nutzers (`google.webClientId` in local.properties); ohne sie lokales Profil als Fallback.
 - material-icons-extended fuer Player-Icons (R8 entfernt Ungenutztes).
 - Emulator-verifiziert: Tabs, Bibliothek mit Cover, Profil-Screen, Player (spielt, Seekbar laeuft, RepeatOne).
+
+## Hintergrund-Wiedergabe (Dezember 2026)
+- `PlaybackService : MediaSessionService` (media3-session 1.11.2) im eigenen Prozess der App; `PlaybackController` verbindet sich als `MediaController` (SessionToken, buildAsync, ContextCompat.getMainExecutor statt guava).
+- Media-Controls in Benachrichtigung/Sperrbildschirm kommen automatisch von Media3; `FOREGROUND_SERVICE_MEDIA_PLAYBACK` + `foregroundServiceType="mediaPlayback"`, Service `exported=true` mit MediaSessionService-Intent-Filter.
+- Emulator-verifiziert: nach HOME-Taste `state=PLAYING`, Notification mit Cover/Titel/Prev/Pause/Next/Seek.
+- Wichtig: repeatMode nur ONE an den Player geben (er hat genau ein MediaItem; REPEAT_MODE_ALL wuerde denselben Song wiederholen) - die Listen-Wiederholung macht der Controller selbst.

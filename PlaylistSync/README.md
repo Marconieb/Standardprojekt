@@ -18,23 +18,31 @@ und Performance des yt-dlp-Downloads (Emulator-CPU ist kein Maßstab).
 
 ## Architektur (Kurzfassung)
 
-- **UI:** Kotlin + Jetpack Compose, ein Hauptscreen inkl. Fortschrittsbalken
-  und scrollbarem Status-Log (`ui/home`)
+- **UI:** Kotlin + Jetpack Compose, App-Huelle `ui/AppRoot.kt` mit Logo-Header,
+  Bottom-Navigation (Start/Bibliothek/Profil), Mini-Player und Vollbild-Player
+- **Player:** Media3 `PlaybackService` (MediaSessionService, Hintergrund-
+  Wiedergabe mit Media-Controls in der Benachrichtigung) + `PlaybackController`
+  als UI-Seite (Queue, Seek, Repeat/Dauerschleife, Shuffle, Vor/Zurück)
+- **Account:** Profil-Tab mit Sign in with Google (Credential Manager) oder
+  lokalem Profil; Google-Anmeldung braucht die Web-Client-ID aus der Google
+  Cloud Console (`google.webClientId` in `local.properties`)
 - **Spotify:** rein lesender Zugriff auf öffentliche Spotify-Webdaten ohne
-  Client-ID/Secret, ohne Login und ohne Premium – Embed-HTML für Name, die
-  ersten ≤100 Tracks und einen anonymen Token, danach `spclient` für die
+  Client-ID/Secret, ohne Login und ohne Premium – Embed-HTML für Name, Cover,
+  die ersten ≤100 Tracks und einen anonymen Token, danach `spclient` für die
   **vollständige** Track-Liste beliebiger Länge und lazy `/embed/track/{id}`
   für Metadaten jenseits der ersten 100 (`spotify/SpotifyRepository.kt`)
 - **YouTube-Suche & Download:** eingebettetes Python via **Chaquopy**
   (kostenlos/Open Source seit Version 12.0.1) + **yt-dlp** als pip-Paket
   (`app/src/main/python/ytdlp_bridge.py`, aufgerufen von `download/YtDlpBridge.kt`)
-- **Format-Konvertierung (MP3/WAV/FLAC):** FFmpegKit-Java-API
+- **Format-Konvertierung (MP3/WAV/FLAC):** FFmpegKit-Java-API inkl. ID3-Tags
+  (Titel/Album/Band/Album-Artist) und eingebettetem Album-Cover
   (`download/AudioConverter.kt`)
 - **Speicherung:** Storage Access Framework, ein Ordner pro Playlist
   (`storage/StorageManager.kt`), Metadaten in `playlist_index.json`
   (`storage/PlaylistIndexStore.kt`)
 - **Update-Logik:** `sync/PlaylistSyncManager.kt` vergleicht Spotify-Tracks mit
-  dem lokalen Index, löscht entfernte Dateien, lädt neue
+  dem lokalen Index, löscht entfernte Dateien, lädt neue, speichert den Index
+  nach jedem Song (crash-sicher) und wiederholt Fehlschläge automatisch
 
 ## Setup
 

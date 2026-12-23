@@ -151,6 +151,8 @@ dependencies {
 
     // In-App-Wiedergabe der heruntergeladenen Songs (Detail-Ansicht).
     implementation("androidx.media3:media3-exoplayer:1.11.2")
+    // Hintergrund-Wiedergabe mit Media-Session und Benachrichtigung.
+    implementation("androidx.media3:media3-session:1.11.2")
 
     // Gson für die Python-Bridge und playlist_index.json.
     // Kein Retrofit/OkHttp nötig: Playlist-Daten kommen aus dem öffentlichen
