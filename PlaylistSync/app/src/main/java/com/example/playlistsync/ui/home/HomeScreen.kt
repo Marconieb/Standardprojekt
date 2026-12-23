@@ -19,13 +19,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,7 +40,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,9 +77,11 @@ fun StartTab(
     onCancelSync: () -> Unit,
     onSongQueryChanged: (String) -> Unit,
     onSearchSongsClicked: () -> Unit,
-    onDownloadCandidate: (MatchScorer.Candidate) -> Unit
+    onDownloadCandidate: (MatchScorer.Candidate) -> Unit,
+    onOpenPlaylist: (String) -> Unit
 ) {
     var mode by remember { mutableStateOf(0) } // 0 = Playlist-Link, 1 = Song suchen
+    var showPlaylistPicker by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -122,6 +131,22 @@ fun StartTab(
         }
 
         AppleSectionHeader(if (mode == 0) "Neue Playlist" else "Song suchen")
+
+        // Playlist-Auswahl wie bei Spotify: vorhandene Playlist direkt oeffnen.
+        if (state.localPlaylists.isNotEmpty()) {
+            OutlinedButton(
+                onClick = { showPlaylistPicker = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.List,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Playlist auswählen (${state.localPlaylists.size})")
+            }
+        }
 
         if (mode == 1) {
             SongSearchCard(
@@ -240,6 +265,31 @@ fun StartTab(
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+
+    if (showPlaylistPicker) {
+        AlertDialog(
+            onDismissRequest = { showPlaylistPicker = false },
+            title = { Text("Playlist auswählen") },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
+                    items(state.localPlaylists) { playlist ->
+                        ListItem(
+                            headlineContent = { Text(playlist.name) },
+                            supportingContent = { Text("${playlist.trackCount} Songs") },
+                            leadingContent = { CoverThumb(playlist.coverUrl, size = 40.dp) },
+                            modifier = Modifier.clickable {
+                                showPlaylistPicker = false
+                                onOpenPlaylist(playlist.folderName)
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlaylistPicker = false }) { Text("Schließen") }
+            }
+        )
     }
 }
 

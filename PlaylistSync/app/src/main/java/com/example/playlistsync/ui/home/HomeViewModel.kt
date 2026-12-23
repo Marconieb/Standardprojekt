@@ -39,6 +39,9 @@ private const val KEY_LAST_LINK = "last_link"
 private const val KEY_PROFILE_NAME = "profile_name"
 private const val KEY_PROFILE_EMAIL = "profile_email"
 private const val KEY_PROFILE_PICTURE = "profile_picture"
+private const val KEY_ACCOUNT_EMAIL = "account_email"
+private const val KEY_ACCOUNT_SALT = "account_salt"
+private const val KEY_ACCOUNT_HASH = "account_hash"
 private const val KEY_FADE_SECONDS = "fade_seconds"
 private const val KEY_EQ_ENABLED = "eq_enabled"
 private const val KEY_EQ_PRESET = "eq_preset"
@@ -237,6 +240,66 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onProfileError(message: String) {
         _uiState.update { it.copy(profileError = message) }
+    }
+
+    // --- Konto mit E-Mail + Passwort (lokal, kein Server) ----------------------
+
+    /** Einfache E-Mail-Kontrolle: lokaler Teil, @, Domain mit Punkt. */
+    private fun isValidEmail(email: String): Boolean =
+        Regex("""^[^@\s]+@[^@\s]+\.[^@\s]{2,}$""").matches(email.trim())
+
+    private fun hashPassword(password: String, salt: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(android.util.Base64.decode(salt, android.util.Base64.NO_WRAP))
+        val hash = digest.digest(password.toByteArray(Charsets.UTF_8))
+        return android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP)
+    }
+
+    /** Legt ein lokales Konto an (E-Mail validiert, Passwort nur als Hash gespeichert). */
+    fun registerAccount(email: String, password: String, name: String) {
+        val mail = email.trim()
+        when {
+            !isValidEmail(mail) -> onProfileError("Bitte eine gueltige E-Mail-Adresse eingeben (z. B. name@beispiel.de).")
+            password.length < 6 -> onProfileError("Das Passwort braucht mindestens 6 Zeichen.")
+            prefs().getString(KEY_ACCOUNT_EMAIL, null) != null -> onProfileError("Es existiert bereits ein Konto - bitte anmelden.")
+            else -> {
+                val saltBytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                val salt = android.util.Base64.encodeToString(saltBytes, android.util.Base64.NO_WRAP)
+                prefs().edit()
+                    .putString(KEY_ACCOUNT_EMAIL, mail.lowercase())
+                    .putString(KEY_ACCOUNT_SALT, salt)
+                    .putString(KEY_ACCOUNT_HASH, hashPassword(password, salt))
+                    .putString(KEY_PROFILE_NAME, name.trim().ifEmpty { mail.substringBefore("@") })
+                    .apply()
+                _uiState.update {
+                    it.copy(
+                        profileName = name.trim().ifEmpty { mail.substringBefore("@") },
+                        profileEmail = mail,
+                        profileError = null
+                    )
+                }
+            }
+        }
+    }
+
+    /** Meldet gegen das gespeicherte lokale Konto an. */
+    fun loginAccount(email: String, password: String) {
+        val mail = email.trim().lowercase()
+        val savedMail = prefs().getString(KEY_ACCOUNT_EMAIL, null)
+        val salt = prefs().getString(KEY_ACCOUNT_SALT, null)
+        val hash = prefs().getString(KEY_ACCOUNT_HASH, null)
+        when {
+            !isValidEmail(mail) -> onProfileError("Bitte eine gueltige E-Mail-Adresse eingeben.")
+            savedMail == null || salt == null || hash == null -> onProfileError("Kein Konto vorhanden - bitte erstellen.")
+            mail != savedMail || hashPassword(password, salt) != hash -> onProfileError("E-Mail oder Passwort ist falsch.")
+            else -> _uiState.update {
+                it.copy(
+                    profileName = prefs().getString(KEY_PROFILE_NAME, null) ?: mail.substringBefore("@"),
+                    profileEmail = mail,
+                    profileError = null
+                )
+            }
+        }
     }
 
     fun onStorageFolderPicked(uri: Uri) {

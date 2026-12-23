@@ -162,3 +162,8 @@
 - Optik naeher an Spotify: gruener Akzent (#1DB954, onPrimary schwarz), Spotify-Schwarz im Dark Mode, Playlist-Cover gross im Detail-Header mit rundem Play-Button.
 - Emulator-verifiziert: Einzelsong-Suche + Download, Deezer-Playlist (2 Songs), SoundCloud-Track (m4a).
 - Gson-Falle (wichtig): Gson ruft Kotlin-Konstruktoren nicht auf; fehlende Felder alter JSONs sind null, nicht der Kotlin-Default -> nullable Felder + `?: default`.
+
+## Konto mit E-Mail-Kontrolle und Playlist-Auswahl (Dezember 2026)
+- Lokales Konto: E-Mail-Format wird per Regex geprueft, Passwort (min. 6 Zeichen) nur als SHA-256-Hash mit zufaelligem 16-Byte-Salt in Prefs gespeichert; "Anmelden"/"Konto erstellen" im Profil-Tab, Google-Login bleibt zusaetzlich. Kein Server.
+- Playlist-Auswahlfeld auf der Startseite (Spotify-Stil): Dialog mit Cover, Name und Songzahl; Auswahl oeffnet die Detail-Ansicht.
+- Emulator-verifiziert: ungueltige E-Mail zeigt Fehlermeldung, Konto "test@example.com" wird angelegt und angemeldet, Auswahl oeffnet die Playlist.

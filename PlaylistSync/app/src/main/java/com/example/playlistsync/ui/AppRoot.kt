@@ -109,7 +109,8 @@ fun AppRoot(viewModel: HomeViewModel) {
                             onCancelSync = viewModel::cancelSync,
                             onSongQueryChanged = viewModel::onSongQueryChanged,
                             onSearchSongsClicked = viewModel::onSearchSongsClicked,
-                            onDownloadCandidate = viewModel::onDownloadCandidate
+                            onDownloadCandidate = viewModel::onDownloadCandidate,
+                            onOpenPlaylist = viewModel::openPlaylist
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             state = state,

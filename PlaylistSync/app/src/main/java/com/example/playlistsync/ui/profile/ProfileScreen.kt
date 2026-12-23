@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +71,9 @@ fun ProfileScreen(viewModel: HomeViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var localName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var isRegister by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -187,24 +191,64 @@ fun ProfileScreen(viewModel: HomeViewModel) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(Modifier.height(12.dp))
 
-                    Text(
-                        "Oder ohne Google-Konto:",
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    Text("Oder mit E-Mail-Adresse:", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                        FilterChip(
+                            selected = !isRegister,
+                            onClick = { isRegister = false },
+                            label = { Text("Anmelden") }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        FilterChip(
+                            selected = isRegister,
+                            onClick = { isRegister = true },
+                            label = { Text("Konto erstellen") }
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = localName,
-                        onValueChange = { localName = it },
-                        label = { Text("Dein Name") },
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("E-Mail-Adresse") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Email
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Passwort") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (isRegister) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = localName,
+                            onValueChange = { localName = it },
+                            label = { Text("Name (optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                     AppleButton(
-                        text = "Lokal speichern",
-                        onClick = { viewModel.saveLocalProfile(localName) },
-                        style = AppleButtonStyle.Secondary,
+                        text = if (isRegister) "Konto erstellen" else "Anmelden",
+                        onClick = {
+                            if (isRegister) viewModel.registerAccount(email, password, localName)
+                            else viewModel.loginAccount(email, password)
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
