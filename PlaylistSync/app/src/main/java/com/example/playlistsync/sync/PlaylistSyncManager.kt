@@ -94,6 +94,8 @@ object PlaylistSyncManager {
 
         coroutineScope {
             val failed = mutableListOf<String>()
+            // Dateinamen, die bereits einem Index-Eintrag gehoeren.
+            val ownedFilenames = remainingTracks.map { it.filename }.toMutableSet()
             var prefetched: kotlinx.coroutines.Deferred<TrackSearch>? = null
             for ((processed, trackId) in newIds.withIndex()) {
                 val index = processed + 1
@@ -105,9 +107,17 @@ object PlaylistSyncManager {
                 val result = search.await()
                 val added = finishTrack(
                     context, folder, result, trackId, index, newIds.size,
-                    format, mimeType, cacheDir, emit
+                    format, mimeType, ref.name, cacheDir, ownedFilenames, emit
                 )
-                if (added != null) remainingTracks.add(added) else failed.add(trackId)
+                if (added != null) {
+                    remainingTracks.add(added)
+                    ownedFilenames.add(added.filename)
+                    // Inkrementell sichern: ein App-Abbruch darf bereits geladene
+                    // Songs nicht aus dem Index verlieren (sonst erneuter Download).
+                    persistIndex(context, folder, ref, remainingTracks)
+                } else {
+                    failed.add(trackId)
+                }
             }
 
             // Automatische Wiederholung: einzelne Songs scheitern oft nur sporadisch
@@ -122,23 +132,42 @@ object PlaylistSyncManager {
                     val search = searchTrack(ref, trackId)
                     val added = finishTrack(
                         context, folder, search, trackId, i + 1, retryIds.size,
-                        format, mimeType, cacheDir, emit
+                        format, mimeType, ref.name, cacheDir, ownedFilenames, emit
                     )
-                    if (added != null) remainingTracks.add(added) else failed.add(trackId)
+                    if (added != null) {
+                        remainingTracks.add(added)
+                        ownedFilenames.add(added.filename)
+                        persistIndex(context, folder, ref, remainingTracks)
+                    } else {
+                        failed.add(trackId)
+                    }
                 }
                 round++
             }
         }
 
-        val newIndex = PlaylistIndex(
-            spotifyPlaylistId = ref.playlistId,
-            name = ref.name,
-            lastSynced = nowTimestamp(),
-            tracks = remainingTracks
-        )
-        PlaylistIndexStore.save(context, folder, newIndex)
+        // Auch bei Abbruch/Fehler sichern: bereits geladene Songs stehen sonst
+        // nicht im Index und der naechste Lauf laedt sie erneut (Duplikate).
+        persistIndex(context, folder, ref, remainingTracks)
 
         emit(SyncEvent.Finished)
+    }
+
+    private suspend fun persistIndex(
+        context: Context,
+        folder: DocumentFile,
+        ref: SpotifyRepository.PlaylistRef,
+        tracks: List<IndexedTrack>
+    ) {
+        PlaylistIndexStore.save(
+            context, folder,
+            PlaylistIndex(
+                spotifyPlaylistId = ref.playlistId,
+                name = ref.name,
+                lastSynced = nowTimestamp(),
+                tracks = tracks.toMutableList()
+            )
+        )
     }
 
     /**
@@ -172,7 +201,9 @@ object PlaylistSyncManager {
         val added = finishTrack(
             context, folder, search, trackId,
             index = 1, total = 1,
-            format = format, mimeType = mimeTypeOf(format), cacheDir = cacheDir, emit = emit
+            format = format, mimeType = mimeTypeOf(format), album = ref.name, cacheDir = cacheDir,
+            ownedFilenames = tracks.map { it.filename }.toSet(),
+            emit = emit
         )
         if (added == null) return false
 
@@ -224,7 +255,9 @@ object PlaylistSyncManager {
         total: Int,
         format: AudioFormat,
         mimeType: String,
+        album: String,
         cacheDir: File,
+        ownedFilenames: Set<String>,
         emit: suspend (SyncEvent) -> Unit
     ): IndexedTrack? {
         val track = search.track
@@ -236,7 +269,9 @@ object PlaylistSyncManager {
         }
 
         val convertedFile = File(cacheDir, "converted_${track.spotifyTrackId}.${format.extension}")
-        val coverUrl = "https://i.ytimg.com/vi/${search.best.videoId}/hqdefault.jpg"
+        // Echtes Spotify-Album-Cover; Fallback: YouTube-Thumbnail des Treffers.
+        val coverUrl = SpotifyRepository.fetchTrackCover(track.spotifyTrackId)
+            ?: "https://i.ytimg.com/vi/${search.best.videoId}/hqdefault.jpg"
         val coverFile = File(cacheDir, "cover_${track.spotifyTrackId}.jpg")
         try {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.LADEN))
@@ -260,12 +295,14 @@ object PlaylistSyncManager {
                 baseName = baseName.take(120).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
             }
             var finalFilename = "$baseName.${format.extension}"
-            if (folder.findFile(finalFilename) != null) {
+            if (finalFilename in ownedFilenames) {
+                // Nur bei echter Kollision mit einem anderen Index-Eintrag umbenennen.
+                // Verwaiste Dateien (abgebrochener Lauf) werden einfach ueberschrieben.
                 finalFilename = "$baseName [${track.spotifyTrackId.take(8)}].${format.extension}"
             }
             val ok = AudioConverter.convert(
                 downloaded.path, convertedFile.absolutePath, format,
-                title = track.title, artist = track.artist, coverPath = coverPath
+                title = track.title, artist = track.artist, album = album, coverPath = coverPath
             )
             if (!ok) {
                 emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))

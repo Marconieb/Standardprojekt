@@ -16,6 +16,7 @@ import com.example.playlistsync.storage.StorageManager
 import com.example.playlistsync.sync.PlaylistSyncManager
 import com.example.playlistsync.sync.SyncForegroundService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,9 +63,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    /** Laufender Sync (Download oder Einzel-Retry) - Grundlage fuer Abbrechen. */
+    private var syncJob: Job? = null
+
     init {
         refreshStorageState()
         refreshLocalPlaylists()
+    }
+
+    /** Bricht den laufenden Sync ab; bereits geladene Songs bleiben im Index erhalten. */
+    fun cancelSync() {
+        syncJob?.cancel()
+        syncJob = null
+        SyncForegroundService.stop(getApplication())
+        _uiState.update { it.copy(isBusy = false, currentSong = null) }
+        appendLine("Sync abgebrochen.")
     }
 
     fun onLinkChanged(value: String) {
@@ -218,7 +231,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(isBusy = true, errorMessage = null, statusLines = emptyList(), currentSong = null)
         }
         SyncForegroundService.start(context, "Lade fehlenden Song nach...")
-        viewModelScope.launch {
+        syncJob = viewModelScope.launch {
             try {
                 PlaylistSyncManager.syncSingleTrack(
                     context, detail.spotifyPlaylistId, trackId, _uiState.value.selectedFormat
@@ -272,7 +285,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         // Foreground-Service: Android darf den Prozess sonst mitten im Sync beenden.
         SyncForegroundService.start(context, "Synchronisiere Playlist...")
-        viewModelScope.launch {
+        syncJob = viewModelScope.launch {
             try {
                 PlaylistSyncManager.sync(context, playlistId, _uiState.value.selectedFormat) { event ->
                     appendEvent(event)

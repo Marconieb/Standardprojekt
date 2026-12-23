@@ -22,9 +22,10 @@ object AudioConverter {
         format: AudioFormat,
         title: String = "",
         artist: String = "",
+        album: String = "",
         coverPath: String? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        val command = buildCommand(inputPath, outputPath, format, title, artist, coverPath)
+        val command = buildCommand(inputPath, outputPath, format, title, artist, album, coverPath)
         val session = FFmpegKit.execute(command)
         ReturnCode.isSuccess(session.returnCode)
     }
@@ -35,11 +36,20 @@ object AudioConverter {
         format: AudioFormat,
         title: String,
         artist: String,
+        album: String,
         coverPath: String?
     ): String {
         val meta = buildString {
             if (title.isNotBlank()) append(" -metadata title=\"${escape(title)}\"")
-            if (artist.isNotBlank()) append(" -metadata artist=\"${escape(artist)}\"")
+            if (artist.isNotBlank()) {
+                append(" -metadata artist=\"${escape(artist)}\"")
+                // Band auch als Album-Artist, damit Player sie als Albuminterpret zeigen.
+                append(" -metadata album_artist=\"${escape(artist)}\"")
+            }
+            if (album.isNotBlank()) append(" -metadata album=\"${escape(album)}\"")
+            // ID3v2.3 ist die am breitesten unterstuetzte Version (v2.4 liest nicht
+            // jede Musik-App); FLAC ignoriert die Option.
+            if (format == AudioFormat.MP3) append(" -id3v2_version 3")
         }
         val hasCover = coverPath != null && format != AudioFormat.WAV
         val inputs = if (hasCover) "-i \"$inputPath\" -i \"$coverPath\"" else "-i \"$inputPath\""

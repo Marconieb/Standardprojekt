@@ -121,6 +121,19 @@ object SpotifyRepository {
         RemotePlaylist(ref.playlistId, ref.name, tracks)
     }
 
+    /** Echtes Album-Cover eines Tracks über Spotifys oEmbed-Endpunkt (thumbnail_url). */
+    suspend fun fetchTrackCover(trackId: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val encoded = java.net.URLEncoder.encode("https://open.spotify.com/track/$trackId", "UTF-8")
+            val (code, body) = httpGet("https://open.spotify.com/oembed?url=$encoded")
+            if (code != 200) return@withContext null
+            JsonParser.parseString(body).asJsonObject.get("thumbnail_url")
+                ?.takeIf { !it.isJsonNull }?.asString
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** Lädt eine HTTPS-Ressource (z. B. ein Cover-Bild) in eine lokale Datei. */
     suspend fun downloadToFile(url: String, target: File) = withContext(Dispatchers.IO) {
         require(url.startsWith("https://")) { "Nur HTTPS erlaubt: $url" }

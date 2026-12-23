@@ -110,7 +110,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
         onDownloadClicked = viewModel::onDownloadClicked,
         onUpdateClicked = viewModel::onUpdateClicked,
         onOpenPlaylist = viewModel::openPlaylist,
-        onDeletePlaylist = viewModel::deletePlaylist
+        onDeletePlaylist = viewModel::deletePlaylist,
+        onCancelSync = viewModel::cancelSync
     )
 }
 
@@ -123,7 +124,8 @@ private fun HomeContent(
     onDownloadClicked: () -> Unit,
     onUpdateClicked: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
-    onDeletePlaylist: (String) -> Unit
+    onDeletePlaylist: (String) -> Unit,
+    onCancelSync: () -> Unit
 ) {
     var deleteCandidate by remember { mutableStateOf<LocalPlaylistSummary?>(null) }
     val listState = rememberLazyListState()
@@ -282,7 +284,8 @@ private fun HomeContent(
                     progressCurrent = state.progressCurrent,
                     progressTotal = state.progressTotal,
                     currentSong = state.currentSong,
-                    statusLines = state.statusLines
+                    statusLines = state.statusLines,
+                    onCancel = onCancelSync
                 )
             }
         }
@@ -363,7 +366,8 @@ private fun SyncStatusPanel(
     progressCurrent: Int,
     progressTotal: Int,
     currentSong: String?,
-    statusLines: List<String>
+    statusLines: List<String>,
+    onCancel: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -374,10 +378,17 @@ private fun SyncStatusPanel(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             if (isBusy) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                     Text("Läuft …", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onCancel) {
+                        Text("Abbrechen", color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
             }

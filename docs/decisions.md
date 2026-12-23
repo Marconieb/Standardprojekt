@@ -118,3 +118,11 @@
 - Datum wird menschenlesbar angezeigt ("23.12.2026, 19:16 Uhr"), Playlist-Karten haben die Buttons wieder rechts neben dem Namen, Hero-Titel fetter (42sp Bold), Format-Chip in Apple-Blau mit kontrastreicher Schrift.
 - **Bugfix:** Die Playlist-Link-Regex akzeptiert nur noch exakt 22 Base62-Zeichen mit Lookahead - bei doppelt eingefuegtem Link wurde vorher eine ungueltige ID ("...H4nhttps") extrahiert. Zusaetzlich ein Clear-Button im Link-Feld.
 - Emulator-verifiziert: MP3 mit ID3-Header, TIT2/TPE1 und APIC-JPEG (Offset 116), Detail-Ansicht mit Cover und lesbarem Datum.
+
+## In-App-Wiedergabe, Abbrechen, crash-sicherer Index und volle Tags (Dezember 2026)
+- Detail-Ansicht spielt lokale Songs ab (Media3 ExoPlayer 1.11.2, Play/Stopp pro Zeile, Player wird beim Verlassen freigegeben).
+- Sync-Abbruch: Cancel-Button im Status-Panel (`cancelSync`), Foreground-Service wird gestoppt.
+- **Crash-sicherer Index:** Der Index wird nach JEDEM erfolgreichen Song gespeichert; beim App-Schlie?en gehen fertige Songs nicht mehr verloren (vorher wurden sie erneut geladen). Zusaetzlich wird im finally immer gespeichert.
+- Kollisions-Check nutzt jetzt das Dateinamen-Set des Index: verwaiste Dateien (abgebrochener Lauf) werden ueberschrieben statt dupliziert; nur echte Kollisionen mit anderen Index-Eintraegen bekommen ein ID-Suffix.
+- ID3-Tags vollstaendig und kompatibel: Titel (TIT2), Album = Playlistname (TALB), Band (TPE1), Album-Artist (TPE2), Cover (APIC) - ID3v2.3 fuer MP3, Vorbis-Comments fuer FLAC. Cover ist das echte Spotify-Album-Cover via oEmbed (`thumbnail_url`), Fallback YouTube-Thumbnail.
+- Emulator-verifiziert an einer echten Datei: ID3v2.3, alle fuenf Frames, 300x300-Cover.

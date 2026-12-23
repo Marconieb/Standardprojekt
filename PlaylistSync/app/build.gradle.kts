@@ -133,6 +133,9 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // In-App-Wiedergabe der heruntergeladenen Songs (Detail-Ansicht).
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+
     // Gson für die Python-Bridge und playlist_index.json.
     // Kein Retrofit/OkHttp nötig: Playlist-Daten kommen aus dem öffentlichen
     // Spotify-Embed-HTML (siehe spotify/SpotifyRepository.kt).
