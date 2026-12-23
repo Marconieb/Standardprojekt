@@ -103,3 +103,11 @@
 - Signing-Werte kommen aus `local.properties` (gitignored); ohne sie bleibt die Release-APK unsigniert.
 - `app-release.apk` (88,5 MB, R8, v2-Signatur verifiziert) und `app-debug.apk` liegen im GitHub-Release v1.0.0.
 - WICHTIG: Keystore + Passwort sichern - ohne sie sind keine App-Updates moeglich.
+
+## Komplettes Redesign im Apple-Website-Stil (Dezember 2026)
+- Palette von apple.com: Light Weiss/#F5F5F7-Flaechen/#1D1D1F-Text/#0071E3-Akzent, Dark echtes Schwarz/#1D1D1F/#F5F5F7/#2997FF (kein Dynamic Color mehr).
+- Grosse zentrierte Titel (displaySmall 40sp), zentrierte Sektions-Ueberschriften mit Subline und Divider nach jeder Ueberschrift und zwischen den Funktionen.
+- Eigene Komponenten (`ui/theme/Components.kt`): `AppleButton` (Pill, Press-Scale via `collectIsPressedAsState` + Spring zusaetzlich zum Ripple), `AppleSectionHeader`.
+- Scroll-Effekt: Hero-Titel kollabiert beim Scrollen (alpha/translation/scale via `graphicsLayer` + `derivedStateOf` auf `LazyListState`).
+- Kleine Animationen: `animateContentSize` am Status-Panel, `animateItem` in Listen, animierter Fortschritt.
+- Hell- und Dunkelmodus im Emulator verifiziert (API 37).
