@@ -27,8 +27,8 @@ android {
         applicationId = "com.example.playlistsync" // vor Play-Store-Veröffentlichung ändern
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         ndk {
             // arm64-v8a für echte Geräte, x86_64 für den Emulator (in Android

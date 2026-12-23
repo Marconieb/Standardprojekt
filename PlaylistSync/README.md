@@ -1,13 +1,14 @@
 # Playlist Sync (Android)
 
 Native Android-App (Kotlin + Jetpack Compose): Spotify-Playlist-Link einfügen,
-Songs werden über YouTube gesucht/heruntergeladen und als MP3/WAV/FLAC in einem
-frei wählbaren Ordner gespeichert. "Aktualisieren" gleicht eine bereits
-heruntergeladene Playlist erneut mit Spotify ab (entfernte Songs löschen, neue
-laden). Eine Detail-Ansicht zeigt pro Playlist den Abgleich mit Spotify
-(lokal / fehlend / veraltet), erlaubt das gezielte Nachladen einzelner Songs und
-das Löschen der Playlist. Lange Syncs laufen in einem Foreground-Service mit
-Benachrichtigung weiter, auch wenn der Bildschirm aus ist.
+Songs werden über YouTube gesucht/heruntergeladen und als MP3/WAV/FLAC (oder
+Original ohne Transcoding) in einem frei wählbaren Ordner gespeichert.
+Unterstützte Quellen: **Spotify-Playlists**, **Deezer-Playlists**,
+**SoundCloud-Links** und **Einzelsong-Suche** ohne Link.
+"Aktualisieren" gleicht eine bereits heruntergeladene Playlist erneut mit der
+Quelle ab (entfernte Songs löschen, neue laden). Die App ist ein vollwertiger
+Musikplayer (Hintergrund-Wiedergabe, Equalizer, Überblendung, Shuffle,
+Dauerschleife) mit Bibliothek, Detail-Ansicht und Profil.
 
 **Build-Status:** Debug- und Release-APK werden auf diesem Rechner erfolgreich gebaut
 (JDK 17, Android SDK 36) und die App wurde im Android-Emulator (API 37, x86_64)
