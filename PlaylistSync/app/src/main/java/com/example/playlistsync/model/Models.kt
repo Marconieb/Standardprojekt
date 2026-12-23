@@ -3,7 +3,10 @@ package com.example.playlistsync.model
 enum class AudioFormat(val extension: String, val label: String) {
     MP3("mp3", "MP3 (320 kbps)"),
     WAV("wav", "WAV"),
-    FLAC("flac", "FLAC")
+    FLAC("flac", "FLAC"),
+    // Beste Qualitaet: die Quelle wird unveraendert gespeichert (Opus/AAC),
+    // nur Tags werden gesetzt - kein Lossy-nach-Lossy-Transcoding.
+    ORIGINAL("", "Original (beste Qualitaet)")
 }
 
 data class RemoteTrack(

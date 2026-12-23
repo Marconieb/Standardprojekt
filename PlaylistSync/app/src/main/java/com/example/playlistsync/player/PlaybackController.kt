@@ -58,6 +58,14 @@ class PlaybackController(context: Context) {
 
     private var controller: MediaController? = null
 
+    /** Ueberblendung zwischen Songs in Sekunden (0 = aus). */
+    private var fadeSeconds: Int = 3
+    private var fadingIn = false
+
+    fun setFadeSeconds(seconds: Int) {
+        fadeSeconds = seconds.coerceIn(0, 10)
+    }
+
     init {
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
@@ -82,19 +90,24 @@ class PlaybackController(context: Context) {
             }
         }, ContextCompat.getMainExecutor(appContext))
 
-        // Position fuer Seekbar & Anzeige regelmaessig aktualisieren.
+        // Position & Ueberblendung regelmaessig aktualisieren.
         scope.launch {
+            var tick = 0
             while (isActive) {
                 val c = controller
                 if (c != null && _state.value.track != null) {
-                    _state.update {
-                        it.copy(
-                            positionMs = c.currentPosition.coerceAtLeast(0),
-                            durationMs = c.duration.takeIf { d -> d > 0 } ?: it.durationMs
-                        )
+                    applyFade(c)
+                    if (tick % 5 == 0) {
+                        _state.update {
+                            it.copy(
+                                positionMs = c.currentPosition.coerceAtLeast(0),
+                                durationMs = c.duration.takeIf { d -> d > 0 } ?: it.durationMs
+                            )
+                        }
                     }
                 }
-                delay(500)
+                tick++
+                delay(100)
             }
         }
     }
@@ -179,6 +192,24 @@ class PlaybackController(context: Context) {
             else Player.REPEAT_MODE_OFF
     }
 
+    private fun applyFade(c: MediaController) {
+        val fadeMs = fadeSeconds * 1000L
+        if (fadeMs <= 0) {
+            c.volume = 1f
+            return
+        }
+        val dur = c.duration
+        val pos = c.currentPosition
+        if (dur <= 0) return
+        val volume = when {
+            fadingIn && pos < fadeMs -> pos.toFloat() / fadeMs
+            pos > dur - fadeMs -> (dur - pos).toFloat() / fadeMs
+            else -> 1f
+        }.coerceIn(0f, 1f)
+        if (pos >= fadeMs) fadingIn = false
+        c.volume = volume
+    }
+
     private fun loadCurrent() {
         val s = _state.value
         val track = s.queue.getOrNull(s.queueIndex) ?: return
@@ -198,6 +229,8 @@ class PlaybackController(context: Context) {
             }
             c.setMediaItem(MediaItem.fromUri(uri))
             applyPlayerRepeatMode()
+            fadingIn = true
+            c.volume = if (fadeSeconds > 0) 0f else 1f
             c.prepare()
             c.play()
         }

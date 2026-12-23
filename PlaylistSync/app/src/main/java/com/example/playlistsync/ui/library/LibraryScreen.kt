@@ -48,6 +48,7 @@ fun LibraryScreen(
     onOpen: (String) -> Unit,
     onUpdate: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onUpdateAll: () -> Unit,
     onPickFolder: () -> Unit
 ) {
     val visible = state.localPlaylists.filter {
@@ -72,6 +73,18 @@ fun LibraryScreen(
             item {
                 OutlinedButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
                     Text("Speicherort wählen")
+                }
+            }
+        }
+
+        if (state.localPlaylists.size > 1) {
+            item {
+                OutlinedButton(
+                    onClick = onUpdateAll,
+                    enabled = !state.isBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (state.isBusy) "Aktualisiert …" else "Alle Playlists aktualisieren")
                 }
             }
         }

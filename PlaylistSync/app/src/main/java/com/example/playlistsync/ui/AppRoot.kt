@@ -4,11 +4,16 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -35,6 +40,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -86,40 +92,33 @@ fun AppRoot(viewModel: HomeViewModel) {
             AppHeader()
 
             Box(modifier = Modifier.weight(1f)) {
-                val detail = state.detailPlaylist
-                when {
-                    detail != null -> PlaylistDetailScreen(
-                        detail = detail,
-                        isBusy = state.isBusy,
-                        selectedFormat = state.selectedFormat,
-                        progressCurrent = state.progressCurrent,
-                        progressTotal = state.progressTotal,
-                        currentSong = state.currentSong,
-                        statusLines = state.statusLines,
-                        playingTrackId = playback.track?.spotifyTrackId,
-                        isPlaying = playback.isPlaying,
-                        onBack = viewModel::closeDetail,
-                        onRetryTrack = viewModel::onRetryTrack,
-                        onSyncMissing = { viewModel.onUpdateClicked(detail.spotifyPlaylistId) },
-                        onPlayTrack = viewModel::onPlayTrack
-                    )
-                    state.tab == AppTab.START -> StartTab(
-                        state = state,
-                        onPickFolder = { folderPicker.launch(null) },
-                        onLinkChanged = viewModel::onLinkChanged,
-                        onFormatSelected = viewModel::onFormatSelected,
-                        onDownloadClicked = viewModel::onDownloadClicked,
-                        onCancelSync = viewModel::cancelSync
-                    )
-                    state.tab == AppTab.LIBRARY -> LibraryScreen(
-                        state = state,
-                        onFilterChanged = viewModel::onFilterChanged,
-                        onOpen = viewModel::openPlaylist,
-                        onUpdate = viewModel::onUpdateClicked,
-                        onDelete = viewModel::deletePlaylist,
-                        onPickFolder = { folderPicker.launch(null) }
-                    )
-                    else -> ProfileScreen(viewModel)
+                AnimatedContent(
+                    targetState = state.tab,
+                    transitionSpec = {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                    },
+                    label = "tab"
+                ) { tab ->
+                    when (tab) {
+                        AppTab.START -> StartTab(
+                            state = state,
+                            onPickFolder = { folderPicker.launch(null) },
+                            onLinkChanged = viewModel::onLinkChanged,
+                            onFormatSelected = viewModel::onFormatSelected,
+                            onDownloadClicked = viewModel::onDownloadClicked,
+                            onCancelSync = viewModel::cancelSync
+                        )
+                        AppTab.LIBRARY -> LibraryScreen(
+                            state = state,
+                            onFilterChanged = viewModel::onFilterChanged,
+                            onOpen = viewModel::openPlaylist,
+                            onUpdate = viewModel::onUpdateClicked,
+                            onDelete = viewModel::deletePlaylist,
+                            onUpdateAll = viewModel::onUpdateAllClicked,
+                            onPickFolder = { folderPicker.launch(null) }
+                        )
+                        AppTab.PROFILE -> ProfileScreen(viewModel)
+                    }
                 }
             }
 
@@ -144,6 +143,33 @@ fun AppRoot(viewModel: HomeViewModel) {
                     viewModel.onTabSelected(tab)
                 }
             )
+        }
+
+        // Detail-Ansicht als Vollbild-Overlay (slide von rechts).
+        AnimatedVisibility(
+            visible = state.detailPlaylist != null,
+            enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160))
+        ) {
+            state.detailPlaylist?.let { detail ->
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    PlaylistDetailScreen(
+                        detail = detail,
+                        isBusy = state.isBusy,
+                        selectedFormat = state.selectedFormat,
+                        progressCurrent = state.progressCurrent,
+                        progressTotal = state.progressTotal,
+                        currentSong = state.currentSong,
+                        statusLines = state.statusLines,
+                        playingTrackId = playback.track?.spotifyTrackId,
+                        isPlaying = playback.isPlaying,
+                        onBack = viewModel::closeDetail,
+                        onRetryTrack = viewModel::onRetryTrack,
+                        onSyncMissing = { viewModel.onUpdateClicked(detail.spotifyPlaylistId) },
+                        onPlayTrack = viewModel::onPlayTrack
+                    )
+                }
+            }
         }
 
         // Vollbild-Player als Overlay.

@@ -146,3 +146,11 @@
 - Media-Controls in Benachrichtigung/Sperrbildschirm kommen automatisch von Media3; `FOREGROUND_SERVICE_MEDIA_PLAYBACK` + `foregroundServiceType="mediaPlayback"`, Service `exported=true` mit MediaSessionService-Intent-Filter.
 - Emulator-verifiziert: nach HOME-Taste `state=PLAYING`, Notification mit Cover/Titel/Prev/Pause/Next/Seek.
 - Wichtig: repeatMode nur ONE an den Player geben (er hat genau ein MediaItem; REPEAT_MODE_ALL wuerde denselben Song wiederholen) - die Listen-Wiederholung macht der Controller selbst.
+
+## Audio-Qualitaet, Equalizer, Ueberblendung, Uebergangs-Design (Dezember 2026)
+- Audio-Qualitaet: YouTube liefert max. Opus ~160 kbps (itag 251) bzw. AAC 128k - bessere Quellen (Spotify/Deezer/Apple Music) sind DRM-geschuetzt und werden bewusst NICHT unterstuetzt. Format-Selektion jetzt `bestaudio[acodec=opus]/bestaudio/best`; neue Option "Original" speichert die Quelle unveraendert (`-c:a copy`, nur Tags) statt Lossy-nach-Lossy zu transkodieren.
+- Equalizer + BassBoost: `AudioFx` (android.media.audiofx) haengt an ExoPlayers Audio-Session (`onAudioSessionIdChanged` im PlaybackService); UI steuert Presets/Bass, Persistenz in Prefs.
+- Ueberblendung zwischen Songs: einstellbar 0-10 s (`fade_seconds`), Fade-out am Ende/Fade-in am Anfang ueber 100-ms-Volume-Ticker im PlaybackController.
+- Download: `concurrent_fragment_downloads` 4 -> 8.
+- Design-Uebergaenge: Tab-Wechsel per AnimatedContent (Fade), Detail-Ansicht als Vollbild-Overlay mit Slide von rechts, Player-Overlay bleibt Slide von unten.
+- Emulator-verifiziert: Einstellungen (Fade-Slider, Equalizer-Switch, System-Presets, Bass).

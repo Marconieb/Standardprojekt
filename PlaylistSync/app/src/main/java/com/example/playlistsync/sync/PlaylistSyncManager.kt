@@ -90,7 +90,6 @@ object PlaylistSyncManager {
         // distinct(): dieselbe Track-ID kann in einer Playlist mehrfach vorkommen.
         val newIds = ref.trackIds.filter { it !in existingIds }.distinct()
         val cacheDir = prepareCacheDir(context)
-        val mimeType = mimeTypeOf(format)
 
         coroutineScope {
             val failed = mutableListOf<String>()
@@ -107,7 +106,7 @@ object PlaylistSyncManager {
                 val result = search.await()
                 val added = finishTrack(
                     context, folder, result, trackId, index, newIds.size,
-                    format, mimeType, ref.name, cacheDir, ownedFilenames, emit
+                    format, ref.name, cacheDir, ownedFilenames, emit
                 )
                 if (added != null) {
                     remainingTracks.add(added)
@@ -132,7 +131,7 @@ object PlaylistSyncManager {
                     val search = searchTrack(ref, trackId)
                     val added = finishTrack(
                         context, folder, search, trackId, i + 1, retryIds.size,
-                        format, mimeType, ref.name, cacheDir, ownedFilenames, emit
+                        format, ref.name, cacheDir, ownedFilenames, emit
                     )
                     if (added != null) {
                         remainingTracks.add(added)
@@ -202,7 +201,7 @@ object PlaylistSyncManager {
         val added = finishTrack(
             context, folder, search, trackId,
             index = 1, total = 1,
-            format = format, mimeType = mimeTypeOf(format), album = ref.name, cacheDir = cacheDir,
+            format = format, album = ref.name, cacheDir = cacheDir,
             ownedFilenames = tracks.map { it.filename }.toSet(),
             emit = emit
         )
@@ -255,7 +254,6 @@ object PlaylistSyncManager {
         index: Int,
         total: Int,
         format: AudioFormat,
-        mimeType: String,
         album: String,
         cacheDir: File,
         ownedFilenames: Set<String>,
@@ -269,7 +267,7 @@ object PlaylistSyncManager {
             return null
         }
 
-        val convertedFile = File(cacheDir, "converted_${track.spotifyTrackId}.${format.extension}")
+        var convertedFile: File? = null
         // Echtes Spotify-Album-Cover; Fallback: YouTube-Thumbnail des Treffers.
         val coverUrl = SpotifyRepository.fetchTrackCover(track.spotifyTrackId)
             ?: "https://i.ytimg.com/vi/${search.best.videoId}/hqdefault.jpg"
@@ -278,6 +276,10 @@ object PlaylistSyncManager {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.LADEN))
             val downloaded =
                 YtDlpBridge.downloadAudio(search.best.url, cacheDir.absolutePath, "raw_${track.spotifyTrackId}") { _, _ -> }
+            // "Original" behaelt den Quell-Container bei (z. B. .webm mit Opus).
+            val outputExt = if (format == AudioFormat.ORIGINAL) downloaded.ext.ifBlank { "webm" } else format.extension
+            val mimeType = mimeTypeOf(format, outputExt)
+            convertedFile = File(cacheDir, "converted_${track.spotifyTrackId}.$outputExt")
 
             // Cover (YouTube-Thumbnail) fuer die Einbettung in die Audiodatei laden;
             // ohne Netz/Cover laeuft die Konvertierung ohne Bild weiter.
@@ -295,14 +297,14 @@ object PlaylistSyncManager {
             if (baseName.length > 120) {
                 baseName = baseName.take(120).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
             }
-            var finalFilename = "$baseName.${format.extension}"
+            var finalFilename = "$baseName.$outputExt"
             if (finalFilename in ownedFilenames) {
                 // Nur bei echter Kollision mit einem anderen Index-Eintrag umbenennen.
                 // Verwaiste Dateien (abgebrochener Lauf) werden einfach ueberschrieben.
-                finalFilename = "$baseName [${track.spotifyTrackId.take(8)}].${format.extension}"
+                finalFilename = "$baseName [${track.spotifyTrackId.take(8)}].$outputExt"
             }
             val ok = AudioConverter.convert(
-                downloaded.path, convertedFile.absolutePath, format,
+                downloaded.path, convertedFile!!.absolutePath, format,
                 title = track.title, artist = track.artist, album = album, coverPath = coverPath
             )
             if (!ok) {
@@ -311,7 +313,7 @@ object PlaylistSyncManager {
                 return null
             }
 
-            StorageManager.writeLocalFileInto(context, folder, finalFilename, convertedFile, mimeType)
+            StorageManager.writeLocalFileInto(context, folder, finalFilename, convertedFile!!, mimeType)
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FERTIG))
             return IndexedTrack(
                 spotifyTrackId = track.spotifyTrackId,
@@ -330,15 +332,20 @@ object PlaylistSyncManager {
             // yt-dlp legt je nach Quellformat raw_<id>.m4a / .webm / ... an.
             cacheDir.listFiles { f -> f.name.startsWith("raw_${track.spotifyTrackId}.") }
                 ?.forEach { it.delete() }
-            convertedFile.delete()
+            convertedFile?.delete()
             coverFile.delete()
         }
     }
 
-    private fun mimeTypeOf(format: AudioFormat): String = when (format) {
+    private fun mimeTypeOf(format: AudioFormat, ext: String): String = when (format) {
         AudioFormat.MP3 -> "audio/mpeg"
         AudioFormat.WAV -> "audio/wav"
         AudioFormat.FLAC -> "audio/flac"
+        AudioFormat.ORIGINAL -> when (ext) {
+            "m4a", "mp4" -> "audio/mp4"
+            "opus", "ogg" -> "audio/ogg"
+            else -> "audio/webm"
+        }
     }
 
     /**

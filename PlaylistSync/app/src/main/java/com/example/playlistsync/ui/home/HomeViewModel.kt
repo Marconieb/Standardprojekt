@@ -11,6 +11,7 @@ import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.IndexedTrack
 import com.example.playlistsync.model.LocalPlaylistSummary
 import com.example.playlistsync.model.SyncEvent
+import com.example.playlistsync.player.AudioFx
 import com.example.playlistsync.player.PlaybackController
 import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.spotify.SpotifyRepository
@@ -34,6 +35,10 @@ private const val KEY_LAST_LINK = "last_link"
 private const val KEY_PROFILE_NAME = "profile_name"
 private const val KEY_PROFILE_EMAIL = "profile_email"
 private const val KEY_PROFILE_PICTURE = "profile_picture"
+private const val KEY_FADE_SECONDS = "fade_seconds"
+private const val KEY_EQ_ENABLED = "eq_enabled"
+private const val KEY_EQ_PRESET = "eq_preset"
+private const val KEY_EQ_BASS = "eq_bass"
 
 /** Detail-Ansicht einer bereits heruntergeladenen Playlist (Screen 3). */
 data class PlaylistDetailState(
@@ -74,7 +79,9 @@ data class HomeUiState(
     val profileName: String? = null,
     val profileEmail: String? = null,
     val profilePicture: String? = null,
-    val profileError: String? = null
+    val profileError: String? = null,
+    /** Ueberblendung zwischen Songs in Sekunden. */
+    val fadeSeconds: Int = 3
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -98,8 +105,37 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val playbackState: StateFlow<PlaybackState> = playback.state
 
     init {
+        // Gespeicherte Audio-Einstellungen anwenden.
+        val fade = prefs().getInt(KEY_FADE_SECONDS, 3)
+        playback.setFadeSeconds(fade)
+        AudioFx.setEnabled(prefs().getBoolean(KEY_EQ_ENABLED, false))
+        AudioFx.setPreset(prefs().getInt(KEY_EQ_PRESET, -1))
+        AudioFx.setBass(prefs().getInt(KEY_EQ_BASS, 0))
+        _uiState.update { it.copy(fadeSeconds = fade) }
         refreshStorageState()
         refreshLocalPlaylists()
+    }
+
+    fun onFadeChanged(seconds: Int) {
+        val value = seconds.coerceIn(0, 10)
+        prefs().edit().putInt(KEY_FADE_SECONDS, value).apply()
+        playback.setFadeSeconds(value)
+        _uiState.update { it.copy(fadeSeconds = value) }
+    }
+
+    fun onEqEnabled(enabled: Boolean) {
+        prefs().edit().putBoolean(KEY_EQ_ENABLED, enabled).apply()
+        AudioFx.setEnabled(enabled)
+    }
+
+    fun onEqPreset(index: Int) {
+        prefs().edit().putInt(KEY_EQ_PRESET, index).apply()
+        AudioFx.setPreset(index)
+    }
+
+    fun onBassChanged(strength: Int) {
+        prefs().edit().putInt(KEY_EQ_BASS, strength).apply()
+        AudioFx.setBass(strength)
     }
 
     fun onTabSelected(tab: AppTab) {
@@ -348,6 +384,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isBusy = false, currentSong = null) }
                 refreshLocalPlaylists()
                 _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
+                // Warteschlange von "Alle aktualisieren" weiterfuehren.
+                if (pendingSyncs.isNotEmpty()) startSync(pendingSyncs.removeFirst())
             }
         }
     }
@@ -372,6 +410,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onUpdateClicked(playlistId: String) {
         startSync(playlistId)
+    }
+
+    /** Wartende Playlists fuer "Alle aktualisieren". */
+    private val pendingSyncs = ArrayDeque<String>()
+
+    /** Aktualisiert alle Playlists nacheinander (eine Warteschlange). */
+    fun onUpdateAllClicked() {
+        if (_uiState.value.isBusy) return
+        pendingSyncs.clear()
+        pendingSyncs.addAll(_uiState.value.localPlaylists.map { it.spotifyPlaylistId })
+        if (pendingSyncs.isNotEmpty()) startSync(pendingSyncs.removeFirst())
     }
 
     private fun startSync(playlistId: String) {
@@ -402,6 +451,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isBusy = false, currentSong = null) }
                 refreshLocalPlaylists()
                 _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
+                // Warteschlange von "Alle aktualisieren" weiterfuehren.
+                if (pendingSyncs.isNotEmpty()) startSync(pendingSyncs.removeFirst())
             }
         }
     }

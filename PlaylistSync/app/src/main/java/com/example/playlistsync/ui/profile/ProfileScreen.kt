@@ -1,9 +1,11 @@
 package com.example.playlistsync.ui.profile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -38,6 +44,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialException
 import com.example.playlistsync.BuildConfig
+import com.example.playlistsync.player.AudioFx
 import com.example.playlistsync.ui.home.HomeViewModel
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleButtonStyle
@@ -46,6 +53,7 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Profil-Tab: Google-Anmeldung (Credential Manager) oder lokales Profil.
@@ -58,6 +66,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileScreen(viewModel: HomeViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val fx by AudioFx.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var localName by remember { mutableStateOf("") }
@@ -207,6 +216,84 @@ fun ProfileScreen(viewModel: HomeViewModel) {
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        // --- Einstellungen ------------------------------------------------
+        AppleSectionHeader("Einstellungen")
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    "Überblendung: ${state.fadeSeconds} s",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Text(
+                    "Songs blenden am Ende aus und am Anfang ein.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = state.fadeSeconds.toFloat(),
+                    onValueChange = { viewModel.onFadeChanged(it.roundToInt()) },
+                    valueRange = 0f..10f,
+                    steps = 9
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Equalizer", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            if (fx.enabled && !fx.attached) "Wird beim Abspielen eines Songs aktiv."
+                            else "Klang anpassen (Presets + Bass).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = fx.enabled, onCheckedChange = viewModel::onEqEnabled)
+                }
+
+                if (fx.enabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        fx.presetNames.forEachIndexed { index, name ->
+                            FilterChip(
+                                selected = fx.presetIndex == index,
+                                onClick = { viewModel.onEqPreset(index) },
+                                label = { Text(name) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Bass: ${fx.bassStrength / 10} %",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Slider(
+                        value = fx.bassStrength.toFloat(),
+                        onValueChange = { viewModel.onBassChanged(it.roundToInt()) },
+                        valueRange = 0f..1000f
                     )
                 }
             }

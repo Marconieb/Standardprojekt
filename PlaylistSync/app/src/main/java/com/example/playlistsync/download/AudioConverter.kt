@@ -51,7 +51,7 @@ object AudioConverter {
             // jede Musik-App); FLAC ignoriert die Option.
             if (format == AudioFormat.MP3) append(" -id3v2_version 3")
         }
-        val hasCover = coverPath != null && format != AudioFormat.WAV
+        val hasCover = coverPath != null && format != AudioFormat.WAV && format != AudioFormat.ORIGINAL
         val inputs = if (hasCover) "-i \"$inputPath\" -i \"$coverPath\"" else "-i \"$inputPath\""
 
         val codecArgs = when (format) {
@@ -60,6 +60,8 @@ object AudioConverter {
             AudioFormat.MP3 -> "-vn -ar 44100 -ac 2 -c:a libmp3lame -b:a 320k"
             AudioFormat.WAV -> "-vn -ar 44100 -ac 2 -c:a pcm_s16le"
             AudioFormat.FLAC -> "-vn -c:a flac"
+            // Original: Audiospur unveraendert uebernehmen (kein Re-Encoding).
+            AudioFormat.ORIGINAL -> "-vn -c:a copy"
         }
 
         val mapArgs = if (hasCover) {

@@ -15,7 +15,9 @@ import yt_dlp
 
 def search_candidates(query, limit=5):
     ydl_opts = {
-        "format": "bestaudio/best",
+        # Opus zuerst: das ist YouTubes bestes Audioformat (~160 kbps) -
+        # weniger Transcoding-Verlust als AAC 128k. Rest als Fallback.
+        "format": "bestaudio[acodec=opus]/bestaudio/best",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -62,14 +64,14 @@ def download_audio(video_url, output_dir, output_basename, progress_listener=Non
             pass
 
     ydl_opts = {
-        "format": "bestaudio/best",
+        "format": "bestaudio[acodec=opus]/bestaudio/best",
         "outtmpl": output_dir + "/" + output_basename + ".%(ext)s",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
         "progress_hooks": [hook],
         # DASH/HLS-Fragmente parallel laden - deutlich schneller bei langsamem Netz.
-        "concurrent_fragment_downloads": 4,
+        "concurrent_fragment_downloads": 8,
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(video_url, download=True)
