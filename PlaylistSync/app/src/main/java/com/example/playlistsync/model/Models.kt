@@ -44,7 +44,9 @@ data class LocalPlaylistSummary(
     val folderName: String,
     val spotifyPlaylistId: String,
     val name: String,
-    val trackCount: Int
+    val trackCount: Int,
+    // ISO-Zeitstempel des letzten Syncs (leer bei aelteren Indexen).
+    val lastSynced: String = ""
 )
 
 sealed class SyncEvent {

@@ -47,6 +47,7 @@ data class HomeUiState(
     val selectedFormat: AudioFormat = AudioFormat.MP3,
     val hasStorageFolder: Boolean = false,
     val localPlaylists: List<LocalPlaylistSummary> = emptyList(),
+    val playlistFilter: String = "",
     val isBusy: Boolean = false,
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,
@@ -92,6 +93,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(selectedFormat = format) }
     }
 
+    fun onFilterChanged(value: String) {
+        _uiState.update { it.copy(playlistFilter = value) }
+    }
+
     fun onStorageFolderPicked(uri: Uri) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { StorageManager.persistTreeUri(getApplication(), uri) }
@@ -121,7 +126,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         folderName = folder.name ?: index.name,
                         spotifyPlaylistId = index.spotifyPlaylistId,
                         name = index.name,
-                        trackCount = index.tracks.size
+                        trackCount = index.tracks.size,
+                        lastSynced = index.lastSynced
                     )
                 }
             }

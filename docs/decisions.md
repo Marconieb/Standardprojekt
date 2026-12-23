@@ -126,3 +126,8 @@
 - Kollisions-Check nutzt jetzt das Dateinamen-Set des Index: verwaiste Dateien (abgebrochener Lauf) werden ueberschrieben statt dupliziert; nur echte Kollisionen mit anderen Index-Eintraegen bekommen ein ID-Suffix.
 - ID3-Tags vollstaendig und kompatibel: Titel (TIT2), Album = Playlistname (TALB), Band (TPE1), Album-Artist (TPE2), Cover (APIC) - ID3v2.3 fuer MP3, Vorbis-Comments fuer FLAC. Cover ist das echte Spotify-Album-Cover via oEmbed (`thumbnail_url`), Fallback YouTube-Thumbnail.
 - Emulator-verifiziert an einer echten Datei: ID3v2.3, alle fuenf Frames, 300x300-Cover.
+
+## Share-Intent, Filter und Feinschliff (Dezember 2026)
+- Spotify-Link kann aus anderen Apps geteilt werden (ACTION_SEND text/plain, launchMode singleTop, onNewIntent) - der Link landet automatisch im Eingabefeld.
+- Filterfeld ueber der Playlist-Liste; Prozentanzeige im Fortschritt; letzter Sync-Zeitpunkt je Playlist-Karte.
+- In-App-Playback (Media3) und Mehrfach-Verbesserungen siehe vorheriger Abschnitt.

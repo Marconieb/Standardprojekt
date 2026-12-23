@@ -70,9 +70,11 @@ import androidx.compose.ui.unit.dp
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.LocalPlaylistSummary
 import com.example.playlistsync.ui.detail.PlaylistDetailScreen
+import kotlin.math.roundToInt
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleButtonStyle
 import com.example.playlistsync.ui.theme.AppleSectionHeader
+import com.example.playlistsync.ui.theme.formatTimestamp
 
 @Composable
 fun HomeScreen(viewModel: HomeViewModel) {
@@ -111,6 +113,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
         onUpdateClicked = viewModel::onUpdateClicked,
         onOpenPlaylist = viewModel::openPlaylist,
         onDeletePlaylist = viewModel::deletePlaylist,
+        onFilterChanged = viewModel::onFilterChanged,
         onCancelSync = viewModel::cancelSync
     )
 }
@@ -125,6 +128,7 @@ private fun HomeContent(
     onUpdateClicked: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
+    onFilterChanged: (String) -> Unit,
     onCancelSync: () -> Unit
 ) {
     var deleteCandidate by remember { mutableStateOf<LocalPlaylistSummary?>(null) }
@@ -293,10 +297,37 @@ private fun HomeContent(
         // --- Sektion: Heruntergeladene Playlists ------------------------
         item { AppleSectionHeader("Heruntergeladene Playlists") }
 
+        if (state.localPlaylists.isNotEmpty()) {
+            item {
+                OutlinedTextField(
+                    value = state.playlistFilter,
+                    onValueChange = onFilterChanged,
+                    label = { Text("Filtern") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        val visiblePlaylists = state.localPlaylists.filter {
+            state.playlistFilter.isBlank() || it.name.contains(state.playlistFilter, ignoreCase = true)
+        }
+
         if (state.localPlaylists.isEmpty()) {
             item { EmptyPlaylists() }
+        } else if (visiblePlaylists.isEmpty()) {
+            item {
+                Text(
+                    "Keine Playlist passt zu \"${state.playlistFilter}\".",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         } else {
-            items(state.localPlaylists) { playlist: LocalPlaylistSummary ->
+            items(visiblePlaylists) { playlist: LocalPlaylistSummary ->
                 PlaylistCard(
                     playlist = playlist,
                     isBusy = state.isBusy,
@@ -404,7 +435,7 @@ private fun SyncStatusPanel(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "$progressCurrent / $progressTotal Songs",
+                    "$progressCurrent / $progressTotal Songs · ${(fraction * 100).roundToInt()} %",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center
@@ -479,7 +510,9 @@ private fun PlaylistCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${playlist.trackCount} Songs",
+                    if (playlist.lastSynced.isNotBlank())
+                        "${playlist.trackCount} Songs · zuletzt ${formatTimestamp(playlist.lastSynced)}"
+                    else "${playlist.trackCount} Songs",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

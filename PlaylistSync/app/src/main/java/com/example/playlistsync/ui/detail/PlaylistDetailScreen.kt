@@ -50,12 +50,10 @@ import com.example.playlistsync.ui.home.PlaylistDetailState
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleSectionHeader
 import com.example.playlistsync.ui.theme.CoverThumb
+import com.example.playlistsync.ui.theme.formatTimestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 
 /**
  * Screen 3: Detail einer heruntergeladenen Playlist.
@@ -311,19 +309,5 @@ fun PlaylistDetailScreen(
         }
 
         item { Box(Modifier.height(24.dp)) }
-    }
-}
-
-/** ISO-UTC-Zeitstempel ("2026-12-23T17:06:56Z") menschenlesbar als Lokalzeit. */
-private fun formatTimestamp(iso: String): String {
-    if (iso.isBlank()) return "unbekannt"
-    return try {
-        val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val date = parser.parse(iso) ?: return iso
-        SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY).format(date) + " Uhr"
-    } catch (e: Exception) {
-        iso
     }
 }
