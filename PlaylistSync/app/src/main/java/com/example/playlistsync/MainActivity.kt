@@ -16,10 +16,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.playlistsync.ui.home.HomeScreen
+import com.example.playlistsync.ui.AppRoot
 import com.example.playlistsync.ui.home.HomeViewModel
 import com.example.playlistsync.ui.theme.PlaylistSyncTheme
-
 class MainActivity : ComponentActivity() {
 
     // Fuer die Fortschritts-Notification des Sync-Foreground-Service.
@@ -52,7 +51,7 @@ class MainActivity : ComponentActivity() {
                             sharedLink.value = null
                         }
                     }
-                    HomeScreen(viewModel)
+                    AppRoot(viewModel)
                 }
             }
         }

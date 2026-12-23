@@ -29,31 +29,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.IndexedTrack
-import com.example.playlistsync.storage.StorageManager
 import com.example.playlistsync.ui.home.PlaylistDetailState
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleSectionHeader
 import com.example.playlistsync.ui.theme.CoverThumb
 import com.example.playlistsync.ui.theme.formatTimestamp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Screen 3: Detail einer heruntergeladenen Playlist.
@@ -69,50 +57,17 @@ fun PlaylistDetailScreen(
     progressTotal: Int,
     currentSong: String?,
     statusLines: List<String>,
+    playingTrackId: String?,
+    isPlaying: Boolean,
     onBack: () -> Unit,
     onRetryTrack: (String) -> Unit,
-    onSyncMissing: () -> Unit
+    onSyncMissing: () -> Unit,
+    onPlayTrack: (IndexedTrack) -> Unit
 ) {
     val localIds = detail.tracks.map { it.spotifyTrackId }.toSet()
     val remote = detail.remoteIds
     val missing = if (remote != null) remote.filter { it !in localIds } else emptyList()
     val stale = if (remote != null) detail.tracks.filter { it.spotifyTrackId !in remote } else emptyList()
-
-    // In-App-Wiedergabe (Media3). Ein Player pro Detail-Ansicht, beim Verlassen freigegeben.
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val player = remember { ExoPlayer.Builder(context).build() }
-    var playingTrackId by remember { mutableStateOf<String?>(null) }
-    var resolvingTrackId by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(Unit) {
-        onDispose {
-            player.release()
-        }
-    }
-
-    fun togglePlay(track: IndexedTrack) {
-        if (playingTrackId == track.spotifyTrackId) {
-            player.stop()
-            playingTrackId = null
-            return
-        }
-        resolvingTrackId = track.spotifyTrackId
-        scope.launch {
-            val uri = withContext(Dispatchers.IO) {
-                StorageManager.getRootDocumentFile(context)
-                    ?.findFile(detail.folderName)
-                    ?.findFile(track.filename)
-                    ?.uri
-            }
-            resolvingTrackId = null
-            if (uri != null) {
-                player.setMediaItem(MediaItem.fromUri(uri))
-                player.prepare()
-                player.play()
-                playingTrackId = track.spotifyTrackId
-            }
-        }
-    }
 
     LazyColumn(
         modifier = Modifier
@@ -284,11 +239,10 @@ fun PlaylistDetailScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(onClick = { togglePlay(track) }) {
+                TextButton(onClick = { onPlayTrack(track) }) {
                     Text(
                         when (track.spotifyTrackId) {
-                            playingTrackId -> "Stopp"
-                            resolvingTrackId -> "…"
+                            playingTrackId -> if (isPlaying) "Pause" else "Play"
                             else -> "Play"
                         }
                     )

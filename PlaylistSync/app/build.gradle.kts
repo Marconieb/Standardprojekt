@@ -40,6 +40,15 @@ android {
 
     buildFeatures {
         compose = true
+        // Google-Client-ID kommt aus local.properties (leer = nur lokales Profil).
+        buildConfig = true
+    }
+
+    defaultConfig {
+        buildConfigField(
+            "String", "GOOGLE_WEB_CLIENT_ID",
+            "\"" + (localProps.getProperty("google.webClientId") ?: "") + "\""
+        )
     }
 
     signingConfigs {
@@ -124,6 +133,13 @@ dependencies {
     // Nur die Standard-Icons (Refresh/Delete/PlayArrow/List) - wird per R8 auf die
     // tatsaechlich genutzten reduziert.
     implementation("androidx.compose.material:material-icons-core")
+    // Player-Icons (Pause, SkipNext, Repeat, Shuffle, ...); R8 entfernt Ungenutztes.
+    implementation("androidx.compose.material:material-icons-extended")
+
+    // Sign in with Google (Credential Manager).
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
 
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")

@@ -58,7 +58,9 @@ object SpotifyRepository {
         /** Metadaten der ersten bis zu 100 Tracks aus dem Embed (Cache). */
         val knownTracks: Map<String, RemoteTrack>,
         /** true, wenn die vollständige Liste nicht erreichbar war und nur die Embed-Tracks vorliegen. */
-        val limitedToEmbed: Boolean
+        val limitedToEmbed: Boolean,
+        /** Cover der Playlist (Spotify-CDN), null wenn nicht vorhanden. */
+        val coverUrl: String? = null
     )
 
     fun extractPlaylistId(input: String): String? {
@@ -74,6 +76,11 @@ object SpotifyRepository {
         val name = entity.get("name")?.takeIf { !it.isJsonNull }?.asString ?: playlistId
         val knownTracks = parseTrackList(entity.getAsJsonArray("trackList"))
         val token = anonymousToken(next)
+        val coverUrl = entity.getAsJsonObject("coverArt")
+            ?.getAsJsonArray("sources")
+            ?.firstOrNull()
+            ?.asJsonObject
+            ?.stringOrNull("url")
 
         var trackIds = knownTracks.map { it.spotifyTrackId }
         var limited = true
@@ -95,7 +102,7 @@ object SpotifyRepository {
                 // Fallback: die ersten bis zu 100 Tracks aus dem Embed reichen aus.
             }
         }
-        PlaylistRef(playlistId, name, trackIds, knownTracks.associateBy { it.spotifyTrackId }, limited)
+        PlaylistRef(playlistId, name, trackIds, knownTracks.associateBy { it.spotifyTrackId }, limited, coverUrl)
     }
 
     /** Lädt Titel, Interpreten und Dauer eines einzelnen Tracks (lazy für Tracks > 100). */

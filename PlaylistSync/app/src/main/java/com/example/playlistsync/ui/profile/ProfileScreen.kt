@@ -1,0 +1,226 @@
+package com.example.playlistsync.ui.profile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialException
+import com.example.playlistsync.BuildConfig
+import com.example.playlistsync.ui.home.HomeViewModel
+import com.example.playlistsync.ui.theme.AppleButton
+import com.example.playlistsync.ui.theme.AppleButtonStyle
+import com.example.playlistsync.ui.theme.AppleSectionHeader
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import kotlinx.coroutines.launch
+
+/**
+ * Profil-Tab: Google-Anmeldung (Credential Manager) oder lokales Profil.
+ *
+ * Hinweis: Sign in with Google braucht eine Web-Client-ID aus der Google
+ * Cloud Console (Eintrag "google.webClientId" in local.properties). Ohne
+ * Client-ID bleibt die Anmeldung deaktiviert und es wird eine Erklaerung
+ * angezeigt - die App funktioniert trotzdem mit lokalem Profil.
+ */
+@Composable
+fun ProfileScreen(viewModel: HomeViewModel) {
+    val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var localName by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+        AppleSectionHeader("Profil")
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val name = state.profileName
+                if (name != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            name.take(1).uppercase(),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    state.profileEmail?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    AppleButton(
+                        text = "Abmelden",
+                        onClick = viewModel::signOut,
+                        style = AppleButtonStyle.Secondary
+                    )
+                } else {
+                    Text(
+                        "Mit Google anmelden",
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Das Profil wird nur lokal auf diesem Gerät gespeichert – kein Server, keine Datenweitergabe.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    AppleButton(
+                        text = "Mit Google anmelden",
+                        onClick = {
+                            if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank()) {
+                                viewModel.onProfileError(
+                                    "Google-Anmeldung braucht eine Web-Client-ID: " +
+                                        "google.webClientId in local.properties eintragen."
+                                )
+                            } else {
+                                scope.launch {
+                                    try {
+                                        val credentialManager = CredentialManager.create(context)
+                                        val option = GetGoogleIdOption.Builder()
+                                            .setFilterByAuthorizedAccounts(false)
+                                            .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                                            .build()
+                                        val request = GetCredentialRequest.Builder()
+                                            .addCredentialOption(option)
+                                            .build()
+                                        val result = credentialManager.getCredential(
+                                            context = context,
+                                            request = request
+                                        )
+                                        val credential = result.credential
+                                        if (credential is CustomCredential &&
+                                            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                        ) {
+                                            val google = GoogleIdTokenCredential.createFrom(credential.data)
+                                            viewModel.saveGoogleProfile(
+                                                name = google.displayName ?: "Google-Nutzer",
+                                                email = google.id,
+                                                picture = google.profilePictureUri?.toString()
+                                            )
+                                        } else {
+                                            viewModel.onProfileError("Unerwartete Anmelde-Antwort.")
+                                        }
+                                    } catch (e: GetCredentialException) {
+                                        viewModel.onProfileError(e.message ?: "Google-Anmeldung fehlgeschlagen.")
+                                    } catch (e: GoogleIdTokenParsingException) {
+                                        viewModel.onProfileError("Google-Antwort konnte nicht gelesen werden.")
+                                    } catch (e: Exception) {
+                                        viewModel.onProfileError(e.message ?: "Google-Anmeldung fehlgeschlagen.")
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(12.dp))
+
+                    Text(
+                        "Oder ohne Google-Konto:",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = localName,
+                        onValueChange = { localName = it },
+                        label = { Text("Dein Name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    AppleButton(
+                        text = "Lokal speichern",
+                        onClick = { viewModel.saveLocalProfile(localName) },
+                        style = AppleButtonStyle.Secondary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                state.profileError?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        Text(
+            "Hinweis: Die Google-Anmeldung nutzt den Credential Manager von Android. " +
+                "Ohne eingerichtete Web-Client-ID (google.webClientId in local.properties) " +
+                "ist nur das lokale Profil verfügbar.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+}

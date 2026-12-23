@@ -6,10 +6,13 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.playlistsync.PlaylistSyncApp
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.IndexedTrack
 import com.example.playlistsync.model.LocalPlaylistSummary
 import com.example.playlistsync.model.SyncEvent
+import com.example.playlistsync.player.PlaybackController
+import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.PlaylistIndexStore
 import com.example.playlistsync.storage.StorageManager
@@ -28,6 +31,9 @@ private const val MAX_STATUS_LINES = 300
 private const val SETTINGS_PREFS = "playlist_sync_settings"
 private const val KEY_DEFAULT_FORMAT = "default_format"
 private const val KEY_LAST_LINK = "last_link"
+private const val KEY_PROFILE_NAME = "profile_name"
+private const val KEY_PROFILE_EMAIL = "profile_email"
+private const val KEY_PROFILE_PICTURE = "profile_picture"
 
 /** Detail-Ansicht einer bereits heruntergeladenen Playlist (Screen 3). */
 data class PlaylistDetailState(
@@ -42,34 +48,80 @@ data class PlaylistDetailState(
     val remoteError: String? = null
 )
 
+/** Bottom-Navigation der App. */
+enum class AppTab(val label: String) {
+    START("Start"),
+    LIBRARY("Bibliothek"),
+    PROFILE("Profil")
+}
+
 data class HomeUiState(
     val linkInput: String = "",
     val selectedFormat: AudioFormat = AudioFormat.MP3,
     val hasStorageFolder: Boolean = false,
     val localPlaylists: List<LocalPlaylistSummary> = emptyList(),
     val playlistFilter: String = "",
+    val tab: AppTab = AppTab.START,
+    val showPlayer: Boolean = false,
     val isBusy: Boolean = false,
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,
     val currentSong: String? = null,
     val statusLines: List<String> = emptyList(),
     val errorMessage: String? = null,
-    val detailPlaylist: PlaylistDetailState? = null
+    val detailPlaylist: PlaylistDetailState? = null,
+    // Lokal gespeichertes Profil (Google-Anmeldung schreibt dieselben Felder).
+    val profileName: String? = null,
+    val profileEmail: String? = null,
+    val profilePicture: String? = null,
+    val profileError: String? = null
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
-        HomeUiState(selectedFormat = loadDefaultFormat(), linkInput = loadLastLink())
+        HomeUiState(
+            selectedFormat = loadDefaultFormat(),
+            linkInput = loadLastLink(),
+            profileName = prefs().getString(KEY_PROFILE_NAME, null),
+            profileEmail = prefs().getString(KEY_PROFILE_EMAIL, null),
+            profilePicture = prefs().getString(KEY_PROFILE_PICTURE, null)
+        )
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     /** Laufender Sync (Download oder Einzel-Retry) - Grundlage fuer Abbrechen. */
     private var syncJob: Job? = null
 
+    /** Zentraler Player aus der Application - ueberlebt Screen-Wechsel. */
+    val playback: PlaybackController = (application as PlaylistSyncApp).playback
+    val playbackState: StateFlow<PlaybackState> = playback.state
+
     init {
         refreshStorageState()
         refreshLocalPlaylists()
+    }
+
+    fun onTabSelected(tab: AppTab) {
+        _uiState.update { it.copy(tab = tab) }
+    }
+
+    fun onShowPlayer(show: Boolean) {
+        _uiState.update { it.copy(showPlayer = show) }
+    }
+
+    /** Spielt einen Song der geoeffneten Detail-Playlist (Queue = ganze Playlist). */
+    fun onPlayTrack(track: IndexedTrack) {
+        val current = playback.state.value
+        if (current.track?.spotifyTrackId == track.spotifyTrackId) {
+            playback.togglePlayPause()
+            _uiState.update { it.copy(showPlayer = true) }
+            return
+        }
+        val detail = _uiState.value.detailPlaylist ?: return
+        val index = detail.tracks.indexOfFirst { it.spotifyTrackId == track.spotifyTrackId }
+        playback.playQueue(detail.tracks, index.coerceAtLeast(0), detail.folderName)
+        _uiState.update { it.copy(showPlayer = true) }
     }
 
     /** Bricht den laufenden Sync ab; bereits geladene Songs bleiben im Index erhalten. */
@@ -95,6 +147,50 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onFilterChanged(value: String) {
         _uiState.update { it.copy(playlistFilter = value) }
+    }
+
+    // --- Profil ---------------------------------------------------------------
+
+    fun saveLocalProfile(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            onProfileError("Bitte einen Namen eingeben.")
+            return
+        }
+        prefs().edit()
+            .putString(KEY_PROFILE_NAME, trimmed)
+            .remove(KEY_PROFILE_EMAIL)
+            .remove(KEY_PROFILE_PICTURE)
+            .apply()
+        _uiState.update {
+            it.copy(profileName = trimmed, profileEmail = null, profilePicture = null, profileError = null)
+        }
+    }
+
+    fun saveGoogleProfile(name: String, email: String, picture: String?) {
+        prefs().edit()
+            .putString(KEY_PROFILE_NAME, name)
+            .putString(KEY_PROFILE_EMAIL, email)
+            .putString(KEY_PROFILE_PICTURE, picture)
+            .apply()
+        _uiState.update {
+            it.copy(profileName = name, profileEmail = email, profilePicture = picture, profileError = null)
+        }
+    }
+
+    fun signOut() {
+        prefs().edit()
+            .remove(KEY_PROFILE_NAME)
+            .remove(KEY_PROFILE_EMAIL)
+            .remove(KEY_PROFILE_PICTURE)
+            .apply()
+        _uiState.update {
+            it.copy(profileName = null, profileEmail = null, profilePicture = null, profileError = null)
+        }
+    }
+
+    fun onProfileError(message: String) {
+        _uiState.update { it.copy(profileError = message) }
     }
 
     fun onStorageFolderPicked(uri: Uri) {
@@ -127,7 +223,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         spotifyPlaylistId = index.spotifyPlaylistId,
                         name = index.name,
                         trackCount = index.tracks.size,
-                        lastSynced = index.lastSynced
+                        lastSynced = index.lastSynced,
+                        // Playlist-Cover, sonst das Cover des ersten Songs.
+                        coverUrl = index.coverUrl ?: index.tracks.firstOrNull()?.coverUrl
                     )
                 }
             }

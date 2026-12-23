@@ -165,7 +165,8 @@ object PlaylistSyncManager {
                 spotifyPlaylistId = ref.playlistId,
                 name = ref.name,
                 lastSynced = nowTimestamp(),
-                tracks = tracks.toMutableList()
+                tracks = tracks.toMutableList(),
+                coverUrl = ref.coverUrl
             )
         )
     }

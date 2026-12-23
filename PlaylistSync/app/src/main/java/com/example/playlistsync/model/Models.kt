@@ -37,7 +37,9 @@ data class PlaylistIndex(
     val spotifyPlaylistId: String,
     val name: String,
     var lastSynced: String,
-    val tracks: MutableList<IndexedTrack>
+    val tracks: MutableList<IndexedTrack>,
+    // Cover der Playlist (Spotify-CDN); fehlt bei aelteren Indexen.
+    val coverUrl: String? = null
 )
 
 data class LocalPlaylistSummary(
@@ -46,7 +48,8 @@ data class LocalPlaylistSummary(
     val name: String,
     val trackCount: Int,
     // ISO-Zeitstempel des letzten Syncs (leer bei aelteren Indexen).
-    val lastSynced: String = ""
+    val lastSynced: String = "",
+    val coverUrl: String? = null
 )
 
 sealed class SyncEvent {

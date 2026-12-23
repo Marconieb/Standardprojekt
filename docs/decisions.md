@@ -131,3 +131,12 @@
 - Spotify-Link kann aus anderen Apps geteilt werden (ACTION_SEND text/plain, launchMode singleTop, onNewIntent) - der Link landet automatisch im Eingabefeld.
 - Filterfeld ueber der Playlist-Liste; Prozentanzeige im Fortschritt; letzter Sync-Zeitpunkt je Playlist-Karte.
 - In-App-Playback (Media3) und Mehrfach-Verbesserungen siehe vorheriger Abschnitt.
+
+## Umbau zum Musikplayer mit Tabs und Account-Schicht (Dezember 2026)
+- Neue App-Struktur: Logo-Header statt Ueberschrift, Bottom-Navigation (Start/Bibliothek/Profil), Mini-Player ueber der Navigation, Vollbild-Player als Overlay.
+- Player: `PlaybackController` (Media3 ExoPlayer) als Application-Singleton in `PlaylistSyncApp`; Queue, Prev/Next (mit 3s-Regel), Seek, Repeat (aus/alle/einer = Dauerschleife), Shuffle, Position-Ticker.
+- Bibliothek: alle heruntergeladenen Playlists mit Cover, Filter und Aktionen; Start-Tab nur noch Formular + Status.
+- Playlist-Cover: `PlaylistIndex.coverUrl` (Spotify-CDN beim Download) mit Fallback auf das erste Track-Cover.
+- Account: Credential Manager (androidx.credentials 1.6.0 + googleid 1.2.1) fuer Sign in with Google - braucht die Web-Client-ID im Google-Cloud-Projekt des Nutzers (`google.webClientId` in local.properties); ohne sie lokales Profil als Fallback.
+- material-icons-extended fuer Player-Icons (R8 entfernt Ungenutztes).
+- Emulator-verifiziert: Tabs, Bibliothek mit Cover, Profil-Screen, Player (spielt, Seekbar laeuft, RepeatOne).
