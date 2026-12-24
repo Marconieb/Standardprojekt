@@ -93,3 +93,19 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    Playlist-Abgleich. Manueller Abgleich bleibt erhalten.
 6. **Entfernt:** ungenutztes `HomeScreen.kt` (ersetzt durch `HomeFeedScreen.kt`)
    und `PlaylistIndexStore.kt` (ersetzt durch `AppPlaylistStore.kt`).
+7. **Notification mit „Nächster Song“:** `PlaybackService` ergänzt eine
+   benutzerdefinierte Media3-Notification-Aktion (`ACTION_NEXT`), die per
+   Broadcast an `PlaybackController.next()` weitergeleitet wird – damit ist der
+   Button auch bei Online-Streams mit nur einem `MediaItem` vorhanden.
+8. **Kontinuierliche Radio-Vorschläge:** `PlaybackController` meldet das Ende
+   einer Online-Queue über `onOnlineQueueEnd`; `HomeViewModel.loadNextRadioWave()`
+   lädt eine neue Welle noch nicht gehörter Songs. `onOnlineStreamFailed` bzw.
+   fehlendes Internet (`ConnectivityManager`) schaltet automatisch auf die erste
+   lokale Playlist um („Webplayer standard, offline nur wenn keine Daten“).
+9. **Grenze Spotify-Suche (live geprüft 24.12.2026):** `open.spotify.com/search/<q>`
+   enthält keine Suchergebnisse im `initialState`; der anonyme Embed-Token liefert
+   auf `spclient.wg.spotify.com/search/v2/search` HTTP 404. Ohne Client-ID/API
+   (verbindliche Produktgrenze) ist eine echte Spotify-Suche nach Bands/Playlists
+   nicht verfügbar. Die Suchfilter „Playlists“ und „Bands“ zeigen daher lokale
+   Playlists bzw. aus Online-Treffern extrahierte Interpreten; Einzelsongs
+   kommen aus der YouTube-Suche via yt-dlp.
