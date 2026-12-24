@@ -32,7 +32,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.AlertDialog
@@ -340,7 +340,7 @@ private fun BottomNav(current: AppTab, onSelect: (AppTab) -> Unit) {
         NavigationBarItem(
             selected = current == AppTab.LIBRARY,
             onClick = { onSelect(AppTab.LIBRARY) },
-            icon = { Icon(Icons.Filled.QueueMusic, contentDescription = null) },
+            icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
             label = { Text("Bibliothek") }
         )
     }

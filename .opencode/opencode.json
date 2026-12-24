@@ -9,12 +9,10 @@
       "model": "opencode/nemotron-3.5-lightning-free"
     },
     "runner": {
-      "model": "opencode/nemotron-3.5-lightning-free",
-      "steps": 6
+      "model": "opencode/nemotron-3.5-lightning-free"
     },
     "heavy": {
-      "model": "opencode/subq-savant-1.4-free",
-      "steps": 30
+      "model": "opencode/subq-savant-1.4-free"
     },
     "general": {
       "model": "opencode/muse-ember-1.1-free"

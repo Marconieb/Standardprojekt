@@ -380,7 +380,8 @@ object PlaylistSyncManager {
             // "Original" behaelt den Quell-Container bei (z. B. .webm mit Opus).
             val outputExt = if (format == AudioFormat.ORIGINAL) downloaded.ext.ifBlank { "webm" } else format.extension
             val mimeType = mimeTypeOf(format, outputExt)
-            convertedFile = File(cacheDir, "converted_${track.spotifyTrackId}.$outputExt")
+            val targetFile = File(cacheDir, "converted_${track.spotifyTrackId}.$outputExt")
+            convertedFile = targetFile
 
             // Cover (YouTube-Thumbnail) fuer die Einbettung in die Audiodatei laden;
             // ohne Netz/Cover laeuft die Konvertierung ohne Bild weiter.
@@ -405,7 +406,7 @@ object PlaylistSyncManager {
                 finalFilename = "$baseName [${track.spotifyTrackId.take(8)}].$outputExt"
             }
             val ok = AudioConverter.convert(
-                downloaded.path, convertedFile!!.absolutePath, format,
+                downloaded.path, targetFile.absolutePath, format,
                 title = track.title, artist = track.artist, album = album, coverPath = coverPath
             )
             if (!ok) {
@@ -414,7 +415,7 @@ object PlaylistSyncManager {
                 return null
             }
 
-            StorageManager.writeLocalFileInto(context, folder, finalFilename, convertedFile!!, mimeType)
+            StorageManager.writeLocalFileInto(context, folder, finalFilename, targetFile, mimeType)
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FERTIG))
             return IndexedTrack(
                 spotifyTrackId = track.spotifyTrackId,

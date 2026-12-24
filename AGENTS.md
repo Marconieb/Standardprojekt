@@ -67,6 +67,27 @@ Vor relevanten Änderungen die passenden Abschnitte lesen.
 - Bei unklaren Anforderungen zuerst vorhandene Dokumentation prüfen.
 - Bei wesentlichen ungelösten Produktentscheidungen nachfragen.
 
+### Selbstständig weiterarbeiten
+
+- Den erteilten Auftrag bis zu einem überprüften Ergebnis bearbeiten.
+  Keine Zwischenantwort mit der Aufforderung „weiter“ oder „ja“ beenden.
+- Bei einer offenen Frage zuerst prüfen, ob Dokumentation oder bestehender
+  Code sie beantwortet. Bei kleinen reversiblen Entscheidungen eine sinnvolle
+  Annahme treffen und bei Bedarf dokumentieren.
+- Bei einer wesentlichen Entscheidung die Frage und Optionen knapp formulieren.
+  Bis zur Antwort an unabhängigen, bereits beauftragten Teilaufgaben arbeiten.
+  Die von der Antwort abhängigen Schritte zurückstellen.
+- Das OpenCode-Tool `question` pausiert die Ausführung. Wenn es benötigt wird,
+  zuerst unabhängige Arbeit erledigen oder geeignete Hintergrund-Subagenten
+  für klar abgegrenzte Aufgaben starten, sofern verfügbar.
+- Bei Werkzeugfehlern einen passenden alternativen Prüfweg versuchen.
+  Bei Rate-Limits verfügbare konfigurierte Alternativen nutzen.
+- Fortschritt kurz melden und danach weiterarbeiten. Erst abschließen, wenn
+  das Auftragsziel erreicht ist oder alle sinnvollen nächsten Schritte blockiert
+  sind. Im Blockerfall die konkrete benötigte Entscheidung nennen.
+- Keine neuen, sachfremden Aufgaben beginnen, nur um beschäftigt zu bleiben.
+  Hintergrundaufträge vor dem Abschluss auswerten, soweit das System dies erlaubt.
+
 ### Planung
 
 - Kleine Aufgaben direkt bearbeiten.
@@ -271,22 +292,13 @@ Eine Aufgabe ist abgeschlossen, wenn
 
 ## 7. Prüfstrategie
 
-### Aktuelle Umgebung
+### Umgebung prüfen
 
-Laut dokumentiertem Stand fehlen auf diesem Rechner JDK und
-Android SDK.
-
-Den tatsächlichen Zustand bei Bedarf prüfen.
-
-### Ohne vollständige Android-Toolchain
-
-- Keine aussichtslosen Build- oder Sync-Versuche starten.
-- Kotlin- und Gradle-Dateien statisch prüfen.
-- Versionsangaben zwischen Build-Dateien abgleichen.
-- Imports und Referenzen auf Plausibilität prüfen.
-- Vorhandene unabhängige Python-Tests ausführen.
-- Dokumentierte, geeignete Prüfskripte verwenden.
-- Nicht überprüfbare Android-Funktionen ausdrücklich nennen.
+- Die Verfügbarkeit von JDK und Android SDK bei Bedarf prüfen.
+- Ohne vollständige Toolchain keine aussichtslosen Builds starten.
+- Gradle-Dateien und Versionsangaben statisch abgleichen.
+- Relevante unabhängige lokale Tests und Prüfskripte ausführen.
+- Statische Prüfung ersetzt keine Kompilierung oder Android-Tests.
 
 ### Mit verfügbarer Android-Toolchain
 
@@ -389,7 +401,7 @@ Alternative
 ### Routing-Regeln
 
 - Kleine Aufgaben direkt erledigen.
-- Komplexe Aufgaben frühzeitig an `heavy` geben.
+- Bei komplexen Aufgaben `heavy` einsetzen, wenn dessen Fähigkeiten helfen.
 - Review bei größeren oder risikoreichen Änderungen einsetzen.
 - Reviewer sollen keine Dateien verändern.
 - Ergebnisse von Teilaufgaben vor der Integration prüfen.
@@ -460,6 +472,7 @@ Vorhandene Projekt-Skills bei passender Aufgabe nutzen.
 
 - `fast-workflow`
 - `playlistsync-build-check`
+- `playlistsync-regression-check` für lokale Zustände, Abgleich und Speicherung
 - `playlistsync-spotify-embed`
 
 ### Koordination und Planung

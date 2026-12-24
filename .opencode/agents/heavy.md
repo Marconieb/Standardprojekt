@@ -2,7 +2,6 @@
 description: Langsameres, stärkeres Modell für komplexe Analyse, Architektur und größere Code-Änderungen
 mode: all
 model: opencode/subq-savant-1.4-free
-steps: 30
 color: "#fca5a5"
 ---
 
