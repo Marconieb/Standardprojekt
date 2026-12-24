@@ -36,12 +36,36 @@ object StorageManager {
     fun sanitizeFolderName(name: String): String =
         name.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifEmpty { "Playlist" }
 
+    /**
+     * Einziger Musikordner der App: alle Songs liegen direkt hier, keine
+     * Unterordner pro Playlist. Die Playlist-Zuordnung erfolgt in der App
+     * ueber AppPlaylistStore.
+     *
+     * Ohne explizit gewaehlten SAF-Ordner wird automatisch ein eigener
+     * App-Musikordner angelegt - der Nutzer muss beim ersten Start nichts
+     * einrichten. In den Einstellungen kann ein anderer Ordner gewaehlt werden.
+     */
+    fun getMusicFolder(context: Context): DocumentFile? {
+        getRootDocumentFile(context)?.let { return it }
+        val defaultDir = File(context.getExternalFilesDir(null), "PlaylistSync Musik")
+        return if (defaultDir.exists() || defaultDir.mkdirs()) DocumentFile.fromFile(defaultDir) else null
+    }
+
+    /** Pfad des Standardspeicherorts (fuer die Anzeige in den Einstellungen). */
+    fun defaultMusicFolderPath(context: Context): String =
+        File(context.getExternalFilesDir(null), "PlaylistSync Musik").absolutePath
+
+    /** Legacy: unveraendert fuer bestehende Index-Dateien. */
     fun getOrCreatePlaylistFolder(context: Context, playlistName: String): DocumentFile? {
         val root = getRootDocumentFile(context) ?: return null
         val safeName = sanitizeFolderName(playlistName)
         return root.findFile(safeName)?.takeIf { it.isDirectory }
             ?: root.createDirectory(safeName)
     }
+
+    /** Prueft ob im Musikordner bereits eine Audiodatei mit diesem Dateinamen liegt. */
+    fun songFileExists(context: Context, filename: String): Boolean =
+        getMusicFolder(context)?.findFile(filename)?.exists() == true
 
     fun writeLocalFileInto(
         context: Context,

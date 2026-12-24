@@ -23,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -65,7 +66,10 @@ import kotlin.math.roundToInt
  * angezeigt - die App funktioniert trotzdem mit lokalem Profil.
  */
 @Composable
-fun ProfileScreen(viewModel: HomeViewModel) {
+fun ProfileScreen(
+    viewModel: HomeViewModel,
+    onPickStorageFolder: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsState()
     val fx by AudioFx.state.collectAsState()
     val context = LocalContext.current
@@ -274,21 +278,49 @@ fun ProfileScreen(viewModel: HomeViewModel) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
+                // Speicherort (nur ändern, wenn er stört)
+                Text("Speicherort", style = MaterialTheme.typography.labelLarge)
                 Text(
-                    "Überblendung: ${state.fadeSeconds} s",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Text(
-                    "Songs blenden am Ende aus und am Anfang ein.",
+                    state.storageFolder ?: "App-Musikordner (automatisch)",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-                Slider(
-                    value = state.fadeSeconds.toFloat(),
-                    onValueChange = { viewModel.onFadeChanged(it.roundToInt()) },
-                    valueRange = 0f..10f,
-                    steps = 9
-                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onPickStorageFolder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Speicherort ändern")
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Überblendung", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            if (state.fadeEnabled) "Songs blenden ${state.fadeSeconds} s ineinander über."
+                            else "Aus – Songs wechseln direkt.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = state.fadeEnabled, onCheckedChange = viewModel::onFadeEnabled)
+                }
+                if (state.fadeEnabled) {
+                    Slider(
+                        value = state.fadeSeconds.toFloat(),
+                        onValueChange = { viewModel.onFadeChanged(it.roundToInt()) },
+                        valueRange = 0f..10f,
+                        steps = 9
+                    )
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(Modifier.height(12.dp))
@@ -301,7 +333,7 @@ fun ProfileScreen(viewModel: HomeViewModel) {
                         Text("Equalizer", style = MaterialTheme.typography.labelLarge)
                         Text(
                             if (fx.enabled && !fx.attached) "Wird beim Abspielen eines Songs aktiv."
-                            else "Klang anpassen (Presets + Bass).",
+                            else "10-Band-EQ + Bassverstärkung.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -311,27 +343,32 @@ fun ProfileScreen(viewModel: HomeViewModel) {
 
                 if (fx.enabled) {
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        fx.presetNames.forEachIndexed { index, name ->
-                            FilterChip(
-                                selected = fx.presetIndex == index,
-                                onClick = { viewModel.onEqPreset(index) },
-                                label = { Text(name) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                )
+                    // 10-Band-EQ: beliebige Bandzahl des Geraetes (meist 5 oder 10)
+                    val bands = fx.bandLevels
+                    if (bands.isNotEmpty()) {
+                        bands.forEachIndexed { band, level ->
+                            Text(
+                                "Band ${band + 1} · ${level / 100} dB",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Slider(
+                                value = level.toFloat(),
+                                onValueChange = { viewModel.onEqBandChanged(band, it.roundToInt().toShort()) },
+                                valueRange = fx.minLevel.toFloat()..fx.maxLevel.toFloat()
                             )
                         }
+                    } else {
+                        Text(
+                            "Equalizer wird beim Abspielen eines Songs verfügbar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Bass: ${fx.bassStrength / 10} %",
+                        "Bassverstärkung: ${fx.bassStrength / 10} %",
                         style = MaterialTheme.typography.labelLarge
                     )
                     Slider(

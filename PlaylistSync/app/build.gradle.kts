@@ -49,6 +49,12 @@ android {
             "String", "GOOGLE_WEB_CLIENT_ID",
             "\"" + (localProps.getProperty("google.webClientId") ?: "") + "\""
         )
+        // Optionaler Mail-Endpunkt (POST {to, code}) fuer die Code-Mail bei der
+        // Konto-Erstellung - z. B. ein kleiner Server mit SMTP oder ein Mail-Dienst.
+        buildConfigField(
+            "String", "MAIL_ENDPOINT",
+            "\"" + (localProps.getProperty("mail.endpoint") ?: "") + "\""
+        )
     }
 
     signingConfigs {

@@ -210,17 +210,60 @@ class PlaybackController(context: Context) {
         c.volume = volume
     }
 
+    /**Aktueller Online-Stream (Webplayer), falls ein Song online gespielt wird.*/
+    private var onlineStreamUrl: String? = null
+
+    /** Spielt einen Online-Stream direkt (Webplayer, ohne lokale Datei). */
+    fun playOnlineStream(streamUrl: String, track: IndexedTrack, queue: List<IndexedTrack>, startIndex: Int) {
+        onlineStreamUrl = streamUrl
+        _state.update {
+            it.copy(queue = queue, queueIndex = startIndex, folderName = "online",
+                track = track, positionMs = 0, durationMs = track.durationMs)
+        }
+        scope.launch {
+            val c = awaitController() ?: return@launch
+            c.setMediaItem(MediaItem.fromUri(streamUrl))
+            applyPlayerRepeatMode()
+            fadingIn = true
+            c.volume = if (fadeSeconds > 0) 0f else 1f
+            c.prepare()
+            c.play()
+        }
+    }
+
     private fun loadCurrent() {
         val s = _state.value
         val track = s.queue.getOrNull(s.queueIndex) ?: return
         _state.update { it.copy(track = track, positionMs = 0, durationMs = track.durationMs) }
         val folder = s.folderName ?: return
         scope.launch {
+            // Online-Song: Stream-URL per yt-dlp holen (Webplayer)
+            if (folder == "online") {
+                val videoId = track.youtubeId ?: track.spotifyTrackId
+                val url = try {
+                    com.example.playlistsync.download.YtDlpBridge
+                        .getStreamUrl("https://www.youtube.com/watch?v=$videoId").url
+                } catch (e: Exception) { "" }
+                val c = awaitController() ?: return@launch
+                if (url.isBlank()) {
+                    _state.update { it.copy(isPlaying = false) }
+                    return@launch
+                }
+                onlineStreamUrl = url
+                c.setMediaItem(MediaItem.fromUri(url))
+                applyPlayerRepeatMode()
+                fadingIn = true
+                c.volume = if (fadeSeconds > 0) 0f else 1f
+                c.prepare()
+                c.play()
+                return@launch
+            }
             val uri: Uri? = withContext(Dispatchers.IO) {
-                StorageManager.getRootDocumentFile(appContext)
-                    ?.findFile(folder)
-                    ?.findFile(track.filename)
-                    ?.uri
+                val root = StorageManager.getMusicFolder(appContext)
+                // Neue Struktur: alle Songs direkt im einen Musikordner.
+                // Fallback fuer bestehende Installationen mit Unterordnern.
+                root?.findFile(track.filename)?.uri
+                    ?: root?.findFile(folder)?.findFile(track.filename)?.uri
             }
             val c = awaitController() ?: return@launch
             if (uri == null) {

@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -137,7 +136,6 @@ fun LibraryScreen(
                     isBusy = state.isBusy,
                     onOpen = { onOpen(playlist.folderName) },
                     onUpdate = { onUpdate(playlist.spotifyPlaylistId, playlist.source) },
-                    onDelete = { onDelete(playlist.folderName) },
                     modifier = Modifier.animateItem()
                 )
             }
@@ -153,7 +151,6 @@ private fun LibraryRow(
     isBusy: Boolean,
     onOpen: () -> Unit,
     onUpdate: () -> Unit,
-    onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -188,13 +185,6 @@ private fun LibraryRow(
             }
             IconButton(onClick = onUpdate, enabled = !isBusy) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Update")
-            }
-            IconButton(onClick = onDelete, enabled = !isBusy) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = "Löschen",
-                    tint = MaterialTheme.colorScheme.error
-                )
             }
         }
     }

@@ -92,3 +92,22 @@ def download_audio(video_url, output_dir, output_basename, progress_listener=Non
         ext = info.get("ext")
         path = output_dir + "/" + output_basename + "." + ext
         return json.dumps({"path": path, "ext": ext})
+
+
+def get_stream_url(video_url):
+    """Liefert die beste direkte Audio-Stream-URL fuer den Online-Webplayer."""
+    ydl_opts = {
+        "format": "bestaudio[acodec=opus]/bestaudio/best",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(video_url, download=False)
+    return json.dumps({
+        "url": info.get("url") or "",
+        "title": info.get("title") or "",
+        "artist": info.get("artist") or info.get("uploader") or "",
+        "thumbnail": info.get("thumbnail") or "",
+    })

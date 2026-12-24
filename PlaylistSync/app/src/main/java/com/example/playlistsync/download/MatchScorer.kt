@@ -12,7 +12,8 @@ object MatchScorer {
         val videoId: String,
         val title: String,
         val durationSec: Int?,
-        val url: String
+        val url: String,
+        var downloadable: Boolean = true
     )
 
     /** Liefert den besten Treffer oder null, wenn kein Kandidat den Mindest-Score erreicht. */

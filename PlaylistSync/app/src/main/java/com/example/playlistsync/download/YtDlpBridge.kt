@@ -58,6 +58,19 @@ object YtDlpBridge {
             raw.map { MatchScorer.Candidate(it.videoId, it.title, it.durationSec, it.url) }
         }
 
+    data class StreamInfo(
+        val url: String,
+        val title: String,
+        val artist: String,
+        val thumbnail: String
+    )
+
+    /** Direkte Audio-Stream-URL fuer den Online-Webplayer (kein Download auf Platte). */
+    suspend fun getStreamUrl(videoUrl: String): StreamInfo = withContext(Dispatchers.IO) {
+        val json = module().callAttr("get_stream_url", videoUrl).toString()
+        gson.fromJson(json, StreamInfo::class.java)
+    }
+
     suspend fun downloadAudio(
         videoUrl: String,
         outputDir: String,

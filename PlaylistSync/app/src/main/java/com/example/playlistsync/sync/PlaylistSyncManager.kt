@@ -13,6 +13,7 @@ import com.example.playlistsync.model.PlaylistSource
 import com.example.playlistsync.model.RemoteTrack
 import com.example.playlistsync.model.SyncEvent
 import com.example.playlistsync.spotify.SpotifyRepository
+import com.example.playlistsync.storage.AppPlaylistStore
 import com.example.playlistsync.storage.PlaylistIndexStore
 import com.example.playlistsync.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
@@ -56,37 +57,32 @@ object PlaylistSyncManager {
             emit(SyncEvent.Status("Hinweis: Nur die ersten ${ref.trackIds.size} Tracks erreichbar (erweiterte Liste ausgefallen)."))
         }
 
-        val folder = StorageManager.getOrCreatePlaylistFolder(context, ref.name)
+        // Alle Songs liegen in EINEM Ordner; Playlist-Zuordnung in der App.
+        val folder = StorageManager.getMusicFolder(context)
         if (folder == null) {
             emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
             return
         }
 
-        val existingIndex = PlaylistIndexStore.load(context, folder)
+        val stored = AppPlaylistStore.find(context, ref.playlistId)
+        val existingIndex = stored?.let { PlaylistIndex(it.id, it.name, it.lastSynced, it.tracks, it.coverUrl, it.source) }
         val existingTracks = existingIndex?.tracks ?: mutableListOf()
         val existingIds = existingTracks.map { it.spotifyTrackId }.toSet()
         val remoteIds = ref.trackIds.toSet()
+        // Bereits in OTHEREN Playlists vorhandene Songs nie erneut herunterladen.
+        val alreadyOnDevice = AppPlaylistStore.allDownloadedFiles(context)
 
-        // 1) Aus der Playlist entfernte Songs endgueltig loeschen.
-        // SICHERHEITSREGEL: Wenn nur die Embed-Liste (max. 100 Tracks) erreichbar war,
-        // wissen wir nichts ueber Songs jenseits der ersten 100 - niemals loeschen,
-        // sonst zerstoert ein temporaerer Spotify-Ausfall die gesamte lokale Playlist.
-        val removed = if (ref.limitedToEmbed) {
-            emit(SyncEvent.Status("Hinweis: Loeschen uebersprungen, da nur die ersten ${ref.trackIds.size} Tracks von Spotify lesbar waren."))
-            emptyList()
-        } else {
-            existingTracks.filter { it.spotifyTrackId !in remoteIds }
-        }
-        for (track in removed) {
-            StorageManager.deleteFileIfExists(folder, track.filename)
-        }
+        // Entfernte Songs werden NUR aus der Playlist-Zuordnung genommen,
+        // die Audiodatei bleibt im gemeinsamen Musikordner (andere Playlists
+        // koennen sie weiterhin nutzen).
         val remainingTracks = if (ref.limitedToEmbed) {
             existingTracks.toMutableList()
         } else {
             existingTracks.filter { it.spotifyTrackId in remoteIds }.toMutableList()
         }
-        if (removed.isNotEmpty()) {
-            emit(SyncEvent.Status("${removed.size} entfernte(n) Song(s) geloescht."))
+        val removedCount = existingTracks.size - remainingTracks.size
+        if (removedCount > 0) {
+            emit(SyncEvent.Status("$removedCount Song(s) aus der Playlist-Zuordnung entfernt (Dateien bleiben erhalten)."))
         }
 
         // 2) Neue Songs suchen, laden, konvertieren, ablegen.
@@ -161,15 +157,15 @@ object PlaylistSyncManager {
         ref: PlaylistRef,
         tracks: List<IndexedTrack>
     ) {
-        PlaylistIndexStore.save(
-            context, folder,
-            PlaylistIndex(
-                spotifyPlaylistId = ref.playlistId,
+        AppPlaylistStore.upsert(
+            context,
+            AppPlaylistStore.StoredPlaylist(
+                id = ref.playlistId,
                 name = ref.name,
-                lastSynced = nowTimestamp(),
-                tracks = tracks.toMutableList(),
+                source = ref.source,
                 coverUrl = ref.coverUrl,
-                source = ref.source
+                lastSynced = nowTimestamp(),
+                tracks = tracks.toMutableList()
             )
         )
     }
@@ -189,13 +185,13 @@ object PlaylistSyncManager {
     ): Boolean {
         emit(SyncEvent.Status("Lade Playlist-Infos..."))
         val ref = source.fetchPlaylistRef(playlistId)
-        val folder = StorageManager.getOrCreatePlaylistFolder(context, ref.name)
+        val folder = StorageManager.getMusicFolder(context)
         if (folder == null) {
             emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
             return false
         }
-        val index = PlaylistIndexStore.load(context, folder)
-        val tracks = index?.tracks ?: mutableListOf()
+        val stored = AppPlaylistStore.find(context, playlistId)
+        val tracks = stored?.tracks ?: mutableListOf()
         if (tracks.any { it.spotifyTrackId == trackId }) {
             emit(SyncEvent.Status("Song ist bereits vorhanden."))
             return true
@@ -213,11 +209,13 @@ object PlaylistSyncManager {
         if (added == null) return false
 
         tracks.add(added)
-        PlaylistIndexStore.save(
-            context, folder,
-            PlaylistIndex(
-                spotifyPlaylistId = index?.spotifyPlaylistId ?: ref.playlistId,
-                name = index?.name ?: ref.name,
+        AppPlaylistStore.upsert(
+            context,
+            AppPlaylistStore.StoredPlaylist(
+                id = stored?.id ?: ref.playlistId,
+                name = stored?.name ?: ref.name,
+                source = stored?.source ?: ref.source,
+                coverUrl = stored?.coverUrl ?: ref.coverUrl,
                 lastSynced = nowTimestamp(),
                 tracks = tracks
             )
@@ -238,7 +236,7 @@ object PlaylistSyncManager {
     ) {
         emit(SyncEvent.Status("Lade Song-Infos..."))
         val info = YtDlpBridge.probeUrl(url)
-        val folder = StorageManager.getOrCreatePlaylistFolder(context, "SoundCloud")
+        val folder = StorageManager.getMusicFolder(context)
         if (folder == null) {
             emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
             return
@@ -250,7 +248,7 @@ object PlaylistSyncManager {
             durationMs = ((info.duration ?: 0.0) * 1000).toLong()
         )
         val best = MatchScorer.Candidate(info.id, info.title, info.duration?.toInt(), url)
-        val existing = PlaylistIndexStore.load(context, folder)
+        val existing = AppPlaylistStore.find(context, "soundcloud")
         val added = finishTrack(
             context, folder, TrackSearch(track, best, null), track.spotifyTrackId,
             index = 1, total = 1, format = format, album = "SoundCloud",
@@ -261,12 +259,12 @@ object PlaylistSyncManager {
         )
         if (added != null) {
             val tracks = existing?.tracks ?: mutableListOf()
-            tracks.add(added)
-            PlaylistIndexStore.save(
-                context, folder,
-                PlaylistIndex(
-                    "soundcloud", "SoundCloud", nowTimestamp(), tracks,
-                    coverUrl = existing?.coverUrl, source = "soundcloud"
+            if (tracks.none { it.spotifyTrackId == added.spotifyTrackId }) tracks.add(added)
+            AppPlaylistStore.upsert(
+                context,
+                AppPlaylistStore.StoredPlaylist(
+                    id = "soundcloud", name = "SoundCloud", source = "soundcloud",
+                    coverUrl = existing?.coverUrl, lastSynced = nowTimestamp(), tracks = tracks
                 )
             )
             emit(SyncEvent.Finished)
@@ -280,7 +278,7 @@ object PlaylistSyncManager {
         format: AudioFormat,
         emit: suspend (SyncEvent) -> Unit
     ) {
-        val folder = StorageManager.getOrCreatePlaylistFolder(context, "Einzelne Songs")
+        val folder = StorageManager.getMusicFolder(context)
         if (folder == null) {
             emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
             return
@@ -291,7 +289,7 @@ object PlaylistSyncManager {
             artist = "YouTube",
             durationMs = (candidate.durationSec ?: 0) * 1000L
         )
-        val existing = PlaylistIndexStore.load(context, folder)
+        val existing = AppPlaylistStore.find(context, "single-songs")
         val added = finishTrack(
             context, folder, TrackSearch(track, candidate, null), track.spotifyTrackId,
             index = 1, total = 1, format = format, album = "Einzelne Songs",
@@ -301,12 +299,12 @@ object PlaylistSyncManager {
         )
         if (added != null) {
             val tracks = existing?.tracks ?: mutableListOf()
-            tracks.add(added)
-            PlaylistIndexStore.save(
-                context, folder,
-                PlaylistIndex(
-                    "single-songs", "Einzelne Songs", nowTimestamp(), tracks,
-                    coverUrl = existing?.coverUrl, source = "youtube"
+            if (tracks.none { it.spotifyTrackId == added.spotifyTrackId }) tracks.add(added)
+            AppPlaylistStore.upsert(
+                context,
+                AppPlaylistStore.StoredPlaylist(
+                    id = "single-songs", name = "Einzelne Songs", source = "youtube",
+                    coverUrl = existing?.coverUrl, lastSynced = nowTimestamp(), tracks = tracks
                 )
             )
             emit(SyncEvent.Finished)
@@ -358,6 +356,17 @@ object PlaylistSyncManager {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))
             emit(SyncEvent.Status("Fehlgeschlagen: $label (${search.error ?: "kein passender YouTube-Treffer"})"))
             return null
+        }
+
+        // DOPPEL-PRUEFUNG: Song bereits in irgendeiner Playlist vorhanden ->
+        // nicht erneut herunterladen, sondern die bestehende Zuordnung uebernehmen.
+        val existingTrack = AppPlaylistStore.load(context).flatMap { it.tracks }
+            .firstOrNull { it.title.equals(track.title, ignoreCase = true) &&
+                it.artist.equals(track.artist, ignoreCase = true) }
+        if (existingTrack != null) {
+            emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FERTIG))
+            emit(SyncEvent.Status("Bereits vorhanden (uebersprungen): $label"))
+            return existingTrack
         }
 
         var convertedFile: File? = null

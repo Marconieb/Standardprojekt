@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -64,7 +65,8 @@ fun PlaylistDetailScreen(
     onBack: () -> Unit,
     onRetryTrack: (String) -> Unit,
     onSyncMissing: () -> Unit,
-    onPlayTrack: (IndexedTrack) -> Unit
+    onPlayTrack: (IndexedTrack) -> Unit,
+    onDeletePlaylist: () -> Unit = {}
 ) {
     val localIds = detail.tracks.map { it.spotifyTrackId }.toSet()
     val remote = detail.remoteIds
@@ -79,9 +81,14 @@ fun PlaylistDetailScreen(
     ) {
         item {
             Spacer(Modifier.height(4.dp))
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                }
+                Spacer(Modifier.weight(1f))
+                // Muelleimer erst hier in der Playlist-Detailansicht
+                IconButton(onClick = onDeletePlaylist, enabled = !isBusy) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Playlist löschen", tint = MaterialTheme.colorScheme.error)
                 }
             }
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,7 +79,8 @@ fun StartTab(
     onSongQueryChanged: (String) -> Unit,
     onSearchSongsClicked: () -> Unit,
     onDownloadCandidate: (MatchScorer.Candidate) -> Unit,
-    onOpenPlaylist: (String) -> Unit
+    onOpenPlaylist: (String) -> Unit,
+    onToggleStatus: () -> Unit = {}
 ) {
     var mode by remember { mutableStateOf(0) } // 0 = Playlist-Link, 1 = Song suchen
     var showPlaylistPicker by remember { mutableStateOf(false) }
@@ -130,7 +132,26 @@ fun StartTab(
             )
         }
 
-        AppleSectionHeader(if (mode == 0) "Neue Playlist" else "Song suchen")
+        // Abschnittsüberschrift mit Animation wechseln
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.Center
+        ) {
+            AnimatedVisibility(
+                visible = mode == 0,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Text("Neue Playlist", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            }
+            AnimatedVisibility(
+                visible = mode == 1,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Text("Song suchen", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            }
+        }
 
         // Playlist-Auswahl wie bei Spotify: vorhandene Playlist direkt oeffnen.
         if (state.localPlaylists.isNotEmpty()) {
@@ -148,6 +169,7 @@ fun StartTab(
             }
         }
 
+        // Song-Suche mit Animation (erscheint/ verschwindet)
         if (mode == 1) {
             SongSearchCard(
                 songQuery = state.songQuery,
@@ -249,8 +271,15 @@ fun StartTab(
             )
         }
 
+        // Status-/Log-Liste versteckt - erst beim Ausklappen sichtbar
+        if (state.statusLines.isNotEmpty()) {
+            TextButton(onClick = onToggleStatus, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.showStatusPanel) "Download-Protokoll ausblenden" else "Download-Protokoll anzeigen (${state.statusLines.size})")
+            }
+        }
+
         AnimatedVisibility(
-            visible = state.isBusy || state.statusLines.isNotEmpty(),
+            visible = (state.isBusy && state.showStatusPanel) || (state.showStatusPanel && state.statusLines.isNotEmpty()),
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {

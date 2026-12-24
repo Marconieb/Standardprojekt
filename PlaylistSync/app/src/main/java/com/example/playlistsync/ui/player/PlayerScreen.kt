@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -48,7 +49,8 @@ import com.example.playlistsync.ui.theme.CoverThumb
 fun PlayerScreen(
     playback: PlaybackState,
     controller: PlaybackController,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onDownloadCurrent: () -> Unit = {}
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -75,7 +77,10 @@ fun PlayerScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(48.dp))
+                // Download-Button fuer den aktuell laufenden Song
+                IconButton(onClick = onDownloadCurrent) {
+                    Icon(Icons.Filled.Download, contentDescription = "Song herunterladen")
+                }
             }
 
             Spacer(Modifier.height(28.dp))
