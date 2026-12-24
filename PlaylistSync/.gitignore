@@ -9,7 +9,9 @@ captures/
 # Lokale Maschinen-Konfiguration (SDK-Pfad)
 local.properties
 
-# IDE
+# IDE / Kotlin-Compiledateien
 .idea/
 *.iml
 .DS_Store
+.kotlin/
+kotlin-compiler-*.salive

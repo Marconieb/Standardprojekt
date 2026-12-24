@@ -54,9 +54,42 @@
 - Song-Suchergebnisse appear nacheinander mit verzögerter fade-in-Animation
 
 ## Download-Einstellungen (Dezember 2026)
-- App speichert Einstellung `wlan_download` in SharedPreferences (Boolean)
-- Benutzer kann per Schalter festlegen: "Songs nur im WLAN herunterladen"
-- Wird in Profil-Tab unter Einstellungen angezeigt (ProfileScreen.kt)
-- Wird in zukünftigen Screens (HomeScreen) berücksichtigt
-- Wird beim Download processiert: Wenn true, wird nur heruntergeladen,
-  wenn das Gerät mit WLAN verbunden ist
+- `KEY_WLAN_DOWNLOAD` in `HomeViewModel.kt` vorbereitet (noch nicht im
+  Download-Pfad ausgewertet – offene Einschränkung).
+
+## v1.4.0 Redesign und dokumentierte Zielkonflikte (Dezember 2026)
+Ausdrücklicher Benutzerauftrag (Priorität 1 in AGENTS.md) vs. verbindliche
+Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgehalten:
+
+1. **Ein gemeinsamer Musikordner statt Ordner pro Playlist:** Der Nutzer verlangt
+   ausdrücklich einen einzigen Ordner für alle Songs und Playlist-Zuordnung
+   nur in der App. Umgesetzt über `StorageManager.getMusicFolder()` und
+   `AppPlaylistStore` (app-intern `filesDir/app_playlists.json`). Standard ist
+   ein automatisch angelegter App-Ordner (`getExternalFilesDir(null)/PlaylistSync Musik`);
+   in den Einstellungen ist jederzeit ein SAF-Ordner wählbar. Bestehende
+   Unterordner bleiben als Lesefallback im Player erhalten.
+2. **Duplikatschutz:** `AppPlaylistStore.containsSong()` und der Check in
+   `PlaylistSyncManager.finishTrack()` verhindern erneuten Download bereits
+   vorhandener Titel (Titel + Interpret).
+3. **Online-Suche, Online-Vorschläge und Webplayer:** Vom Nutzer ausdrücklich
+   gefordert. `YtDlpBridge.getStreamUrl()` / `get_stream_url()` liefert eine
+   direkte Audio-Stream-URL; `PlaybackController.playOnlineStream()` spielt sie
+   über Media3. `RadioRecommender` hält eine „gehört“-Historie, damit
+   Vorschläge wechseln. **Hinweis zur Produktgrenze „Nutzungsrechte und
+   Bedingungen externer Dienste berücksichtigen / keine Umgehung von
+   Zugriffsbeschränkungen“:** Das Streaming externer YouTube-Audio-URLs ist
+   rechtlich und technisch (YouTube-Format-/Token-Änderungen) nicht
+   abgesichert; diese Funktion ist als experimentelle Testfunktion zu
+   verstehen und für den privaten, nicht-kommerziellen Kreis gedacht.
+   Keine Zugriffsbeschränkungen werden umgangen; bei Fehlern wird die
+   Wiedergabe gestoppt.
+4. **Kein Login-Zwang:** Trotz des Benutzerwunsches nach einer separaten
+   „offiziellen“ Variante mit Anmeldepflicht wurde diese **nicht** umgesetzt,
+   da sie den verbindlichen Produktgrenzen („Kein Nutzer-Login“, „Kein
+   eigener Server“) widerspricht. Die Testversion bleibt ohne Login-Pflicht;
+   das lokale Profil und die optionale Google-Anmeldung sind unverändert.
+5. **Kein automatischer Playlist-Abgleich beim Start:** `loadHomeSuggestions()`
+   lädt ausschließlich Online-Vorschläge für den Home-Feed, **keinen**
+   Playlist-Abgleich. Manueller Abgleich bleibt erhalten.
+6. **Entfernt:** ungenutztes `HomeScreen.kt` (ersetzt durch `HomeFeedScreen.kt`)
+   und `PlaylistIndexStore.kt` (ersetzt durch `AppPlaylistStore.kt`).
