@@ -616,3 +616,29 @@ Vorhandene Struktur prüfen, bevor neue Verzeichnisse angelegt werden.
 
 Bei wesentlichen Konflikten die Entscheidung nachvollziehbar
 dokumentieren.
+
+## Ergänzende Arbeitsabläufe
+
+- Für größere Architekturpläne `gstack-plan-eng-review` verwenden.
+- Für spezifikationsorientierte Reviews `matt-code-review`, für einen
+  allgemeinen Diff-Review `gstack-review` wählen.
+- Für unklare Feature-Anforderungen `gstack-spec` einsetzen.
+- Bei schwer reproduzierbaren Fehlern `matt-diagnosing-bugs` nutzen.
+- Für testgetriebene Änderungen `matt-tdd` verwenden, wenn ein sinnvoller
+  Testpfad vorhanden ist. Bei Domänenbegriffen `matt-domain-modeling` nutzen.
+- Für komplexe Aufgaben `pstack-figure-it-out`, bei Bedarf
+  `pstack-work-log` und `pstack-independent-progress` heranziehen.
+- Für Wissenspflege `llm-wiki` nutzen und zuerst `docs/wiki/index.md` lesen.
+- Pro Aufgabe nur passende Skills laden. Bestehende Projektregeln und
+  Benutzeraufträge gelten weiterhin. Quellen und Anpassungen stehen in
+  `docs/agent-workflows.md`.
+
+## Second Brain
+
+- Für projektbezogene Wissensfragen bei Bedarf `docs/wiki/index.md` lesen.
+- Originalquellen bei wichtigen Aussagen prüfen. `docs/decisions.md` und
+  `docs/app-spec.md` bleiben maßgeblich.
+- Dauerhafte Erkenntnisse mit Quellen im Wiki pflegen. Bei kleinen Aufgaben
+  keine zusätzlichen Notizen erzeugen.
+- `/brain-query`, `/brain-ingest`, `/brain-lint` und `/brain-handoff`
+  stehen für gezielte Wissensarbeit und längere Übergaben bereit.

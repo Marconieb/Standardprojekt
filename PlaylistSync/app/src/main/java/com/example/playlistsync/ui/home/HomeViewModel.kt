@@ -109,6 +109,8 @@ data class HomeUiState(
     val searchHistory: List<String> = emptyList(),
     /** Filter fuer die Online-Suche: 0=Alle, 1=Songs, 2=Playlists, 3=Bands. */
     val searchFilter: Int = 0,
+    /** Aus Suchtreffern extrahierte Interpreten/Bands. */
+    val searchArtists: List<String> = emptyList(),
     /** Ausklappbare Status-/Log-Liste (standardmaessig versteckt). */
     val showStatusPanel: Boolean = false,
     /** Webplayer aktiv (Online-Wiedergabe) oder Offline-Modus. */
@@ -159,8 +161,70 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             hasStorageFolder = true,
             storageFolder = storedFolder
         ) }
+        playback.onOnlineQueueEnd = { loadNextRadioWave() }
+        playback.onOnlineStreamFailed = { fallbackToOffline() }
         refreshLocalPlaylists()
         loadHomeSuggestions()
+    }
+
+    /** Prueft, ob eine Internetverbindung verfuegbar ist. */
+    private fun hasInternet(): Boolean {
+        val cm = getApplication<Application>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** Online-Ende: naechste Welle aehnlicher, noch nicht gehoerter Songs laden. */
+    private fun loadNextRadioWave() {
+        val last = playback.state.value.track ?: return
+        if (!hasInternet()) {
+            fallbackToOffline()
+            return
+        }
+        viewModelScope.launch {
+            val suggestions = RadioRecommender.suggestionsFor(last.title, last.artist, count = 8)
+            if (suggestions.isEmpty()) {
+                fallbackToOffline()
+                return@launch
+            }
+            RadioRecommender.markAllHeard(suggestions.map { it.videoId })
+            val tracks = suggestions.map { c ->
+                IndexedTrack(
+                    spotifyTrackId = c.videoId, title = c.title,
+                    artist = "Online-Vorschlag",
+                    durationMs = (c.durationSec ?: 0) * 1000L,
+                    filename = "", youtubeId = c.videoId,
+                    coverUrl = "https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg"
+                )
+            }
+            val stream = withContext(Dispatchers.IO) {
+                runCatching {
+                    YtDlpBridge.getStreamUrl("https://www.youtube.com/watch?v=${suggestions.first().videoId}").url
+                }.getOrDefault("")
+            }
+            if (stream.isBlank()) {
+                fallbackToOffline()
+                return@launch
+            }
+            playback.playOnlineStream(stream, tracks.first(), tracks, 0)
+        }
+    }
+
+    /** Kein Netz oder Stream fehlgeschlagen: automatisch auf lokale Songs wechseln. */
+    private fun fallbackToOffline() {
+        val local = _uiState.value.localPlaylists.firstOrNull { it.trackCount > 0 } ?: return
+        viewModelScope.launch {
+            val detail = withContext(Dispatchers.IO) {
+                AppPlaylistStore.find(getApplication(), local.folderName)
+            } ?: return@launch
+            val tracks = detail.safeTracks.toList()
+            if (tracks.isEmpty()) return@launch
+            playback.playQueue(tracks, 0, detail.safeId)
+            _uiState.update { it.copy(onlineMode = false, showPlayer = true) }
+            appendLine("Keine Online-Verbindung – spiele lokale Playlist '${detail.safeName}'.")
+        }
     }
 
     /** Laedt wechselnde Online-Vorschlaege fuer die Startseite (nicht immer dieselben). */
@@ -642,6 +706,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Spielt einen gefundenen Online-Treffer direkt ab (Webplayer + Radio-Vorschlaege). */
     fun onPlayOnlineCandidate(candidate: MatchScorer.Candidate) {
+        if (!hasInternet()) {
+            fallbackToOffline()
+            return
+        }
         RadioRecommender.markHeard(candidate.videoId)
         viewModelScope.launch {
             val suggestions = RadioRecommender.suggestionsFor(candidate.title, "Online", count = 8)
@@ -699,18 +767,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val history = (_uiState.value.searchHistory.filterNot { it.equals(query, ignoreCase = true) } + query).takeLast(10)
         _uiState.update {
             it.copy(isSearching = true, songQuery = "", searchResults = emptyList(),
-                searchHistory = history, errorMessage = null)
+                searchArtists = emptyList(), searchHistory = history, errorMessage = null)
         }
         val scopedQuery = when (_uiState.value.searchFilter) {
             1 -> "$query song audio"
-            2 -> "$query playlist"
             3 -> "$query band artist"
             else -> query
         }
         viewModelScope.launch {
             try {
                 val results = YtDlpBridge.searchCandidates(scopedQuery, limit = 12)
-                _uiState.update { it.copy(searchResults = results, isSearching = false) }
+                val artists = results.mapNotNull { c ->
+                    c.title.substringBefore(" - ").takeIf { it.isNotBlank() && it.length < 60 && it != c.title }
+                }.distinctBy { it.lowercase() }.take(8)
+                _uiState.update { it.copy(searchResults = results, searchArtists = artists, isSearching = false) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isSearching = false, errorMessage = "Suche fehlgeschlagen: ${e.message}")

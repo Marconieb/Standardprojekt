@@ -131,7 +131,12 @@ fun AppRoot(viewModel: HomeViewModel) {
                                 viewModel.onSearchSongsClicked()
                             },
                             onDownloadCandidate = viewModel::onDownloadCandidate,
-                            onPlayOnline = viewModel::onPlayOnlineCandidate
+                            onPlayOnline = viewModel::onPlayOnlineCandidate,
+                            onOpenPlaylist = viewModel::openPlaylist,
+                            onArtistClicked = { artist ->
+                                viewModel.onSongQueryChanged(artist)
+                                viewModel.onSearchSongsClicked()
+                            }
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             state = state,

@@ -2,6 +2,7 @@ package com.example.playlistsync.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -56,6 +57,12 @@ class PlaybackController(context: Context) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    /** Wird gerufen, wenn eine Online-Radio-Queue endet (neue Vorschlaege nachladen). */
+    var onOnlineQueueEnd: (() -> Unit)? = null
+
+    /** Wird gerufen, wenn ein Online-Stream nicht aufloesbar ist (Offline-Fallback). */
+    var onOnlineStreamFailed: (() -> Unit)? = null
+
     private var controller: MediaController? = null
 
     /** Ueberblendung zwischen Songs in Sekunden (0 = aus). */
@@ -67,6 +74,17 @@ class PlaybackController(context: Context) {
     }
 
     init {
+        val nextReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == PlaybackService.ACTION_NEXT_BROADCAST) next()
+            }
+        }
+        @Suppress("DEPRECATION")
+        appContext.registerReceiver(
+            nextReceiver,
+            android.content.IntentFilter(PlaybackService.ACTION_NEXT_BROADCAST)
+        )
+
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
         future.addListener({
@@ -142,8 +160,10 @@ class PlaybackController(context: Context) {
     fun next() {
         val s = _state.value
         if (s.queue.isEmpty()) return
-        val idx = nextIndex(s) ?: run {
+        val idx = nextIndex(s)
+        if (idx == null) {
             controller?.pause()
+            if (s.folderName == "online") onOnlineQueueEnd?.invoke()
             return
         }
         _state.update { it.copy(queueIndex = idx) }
@@ -268,6 +288,7 @@ class PlaybackController(context: Context) {
                 // Alten Ton stoppen, damit kein vorheriger Song weiterklingt.
                 c.stop()
                 _state.update { it.copy(isPlaying = false) }
+                if (folder == "online") onOnlineStreamFailed?.invoke()
                 return@launch
             }
             onlineStreamUrl = mediaUri.takeIf { folder == "online" }
@@ -300,7 +321,11 @@ class PlaybackController(context: Context) {
             controller?.play()
             return
         }
-        val idx = nextIndex(s) ?: return
+        val idx = nextIndex(s)
+        if (idx == null) {
+            if (s.folderName == "online") onOnlineQueueEnd?.invoke()
+            return
+        }
         _state.update { it.copy(queueIndex = idx) }
         loadCurrent()
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,7 +52,9 @@ fun SearchScreen(
     onFilterSelected: (Int) -> Unit,
     onHistoryClicked: (String) -> Unit,
     onDownloadCandidate: (MatchScorer.Candidate) -> Unit,
-    onPlayOnline: (MatchScorer.Candidate) -> Unit
+    onPlayOnline: (MatchScorer.Candidate) -> Unit,
+    onOpenPlaylist: (String) -> Unit = {},
+    onArtistClicked: (String) -> Unit = {}
 ) {
     val filters = listOf("Alle", "Songs", "Playlists", "Bands")
     LazyColumn(
@@ -135,9 +138,45 @@ fun SearchScreen(
             }
         }
 
+        // Filter "Playlists": lokale Playlists als Karten
+        if (state.searchFilter == 2 && state.localPlaylists.isNotEmpty()) {
+            item { AppleSectionHeader("Deine Playlists") }
+            items(state.localPlaylists) { playlist ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenPlaylist(playlist.folderName) }
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CoverThumb(playlist.coverUrl, size = 48.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(playlist.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${playlist.trackCount} Songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Filter "Bands": aus Treffern extrahierte Interpreten
+        if (state.searchFilter == 3 && state.searchArtists.isNotEmpty()) {
+            item { AppleSectionHeader("Bands & Interpreten") }
+            items(state.searchArtists) { artist ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onArtistClicked(artist) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(artist, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
         // Trefferliste (Songs mit Online-Abspielen + Download)
-        if (state.searchResults.isNotEmpty()) {
-            item { AppleSectionHeader("Ergebnisse") }
+        if (state.searchFilter != 2 && state.searchResults.isNotEmpty()) {
+            item { AppleSectionHeader(if (state.searchFilter == 3) "Songs der Bands" else "Songs") }
             items(state.searchResults) { candidate ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
