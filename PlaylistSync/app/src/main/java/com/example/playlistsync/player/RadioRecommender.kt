@@ -14,6 +14,7 @@ import kotlin.random.Random
 object RadioRecommender {
 
     private val heardVideoIds = LinkedHashSet<String>()
+    private val lock = Any()
     private const val MAX_HISTORY = 200
 
     suspend fun suggestionsFor(title: String, artist: String, count: Int = 8): List<MatchScorer.Candidate> =
@@ -32,21 +33,32 @@ object RadioRecommender {
                     .forEach { pool.putIfAbsent(it.videoId, it) }
             }
             // Auswahl: zuerst ungehoerte, leicht gemischt; gehoerte nur als Fallback
-            val fresh = pool.values.filter { it.videoId !in heardVideoIds }
-            val picked = (fresh.ifEmpty { pool.values.toList() })
+            val heardSnapshot = synchronized(lock) { heardVideoIds.toSet() }
+            val fresh = pool.values.filter { it.videoId !in heardSnapshot }
+            (fresh.ifEmpty { pool.values.toList() })
                 .shuffled(Random(System.currentTimeMillis().toInt()))
                 .take(count)
-            picked
         }
 
     fun markHeard(videoId: String) {
-        heardVideoIds.add(videoId)
-        while (heardVideoIds.size > MAX_HISTORY) {
-            heardVideoIds.remove(heardVideoIds.first())
+        synchronized(lock) {
+            heardVideoIds.add(videoId)
+            while (heardVideoIds.size > MAX_HISTORY) {
+                heardVideoIds.remove(heardVideoIds.first())
+            }
         }
     }
 
-    fun isHeard(videoId: String): Boolean = videoId in heardVideoIds
+    fun markAllHeard(videoIds: List<String>) {
+        synchronized(lock) {
+            videoIds.forEach { heardVideoIds.add(it) }
+            while (heardVideoIds.size > MAX_HISTORY) {
+                heardVideoIds.remove(heardVideoIds.first())
+            }
+        }
+    }
 
-    fun reset() = heardVideoIds.clear()
+    fun isHeard(videoId: String): Boolean = synchronized(lock) { videoId in heardVideoIds }
+
+    fun reset() = synchronized(lock) { heardVideoIds.clear() }
 }

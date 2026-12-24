@@ -115,6 +115,7 @@ class PlaybackController(context: Context) {
     /** Spielt [tracks] ab [startIndex] (z. B. eine ganze Playlist aus dem Detail-Screen). */
     fun playQueue(tracks: List<IndexedTrack>, startIndex: Int, folderName: String) {
         if (tracks.isEmpty() || startIndex !in tracks.indices) return
+        shufflePlayed.clear()
         _state.update {
             it.copy(queue = tracks, queueIndex = startIndex, folderName = folderName)
         }
@@ -210,73 +211,77 @@ class PlaybackController(context: Context) {
         c.volume = volume
     }
 
-    /**Aktueller Online-Stream (Webplayer), falls ein Song online gespielt wird.*/
+    /** Aktueller Online-Stream (Webplayer), falls ein Song online gespielt wird. */
     private var onlineStreamUrl: String? = null
+
+    /** Generationszaehler: veraltete Ladevorgaenge duerfen den aktuellen Track nicht ueberschreiben. */
+    private var loadGeneration = 0
+    private var loadJob: kotlinx.coroutines.Job? = null
+    private val shufflePlayed = mutableSetOf<Int>()
 
     /** Spielt einen Online-Stream direkt (Webplayer, ohne lokale Datei). */
     fun playOnlineStream(streamUrl: String, track: IndexedTrack, queue: List<IndexedTrack>, startIndex: Int) {
+        if (streamUrl.isBlank()) return
+        loadJob?.cancel()
+        val generation = ++loadGeneration
         onlineStreamUrl = streamUrl
         _state.update {
             it.copy(queue = queue, queueIndex = startIndex, folderName = "online",
                 track = track, positionMs = 0, durationMs = track.durationMs)
         }
-        scope.launch {
+        loadJob = scope.launch {
             val c = awaitController() ?: return@launch
-            c.setMediaItem(MediaItem.fromUri(streamUrl))
-            applyPlayerRepeatMode()
-            fadingIn = true
-            c.volume = if (fadeSeconds > 0) 0f else 1f
-            c.prepare()
-            c.play()
+            if (generation != loadGeneration) return@launch
+            startPlayback(c, streamUrl)
         }
     }
 
     private fun loadCurrent() {
         val s = _state.value
         val track = s.queue.getOrNull(s.queueIndex) ?: return
+        loadJob?.cancel()
+        val generation = ++loadGeneration
         _state.update { it.copy(track = track, positionMs = 0, durationMs = track.durationMs) }
         val folder = s.folderName ?: return
-        scope.launch {
+        loadJob = scope.launch {
             // Online-Song: Stream-URL per yt-dlp holen (Webplayer)
-            if (folder == "online") {
+            val mediaUri: String? = if (folder == "online") {
                 val videoId = track.youtubeId ?: track.spotifyTrackId
-                val url = try {
+                try {
                     com.example.playlistsync.download.YtDlpBridge
-                        .getStreamUrl("https://www.youtube.com/watch?v=$videoId").url
-                } catch (e: Exception) { "" }
-                val c = awaitController() ?: return@launch
-                if (url.isBlank()) {
-                    _state.update { it.copy(isPlaying = false) }
-                    return@launch
+                        .getStreamUrl("https://www.youtube.com/watch?v=$videoId").url.ifBlank { null }
+                } catch (e: Exception) {
+                    null
                 }
-                onlineStreamUrl = url
-                c.setMediaItem(MediaItem.fromUri(url))
-                applyPlayerRepeatMode()
-                fadingIn = true
-                c.volume = if (fadeSeconds > 0) 0f else 1f
-                c.prepare()
-                c.play()
-                return@launch
+            } else {
+                val uri: Uri? = withContext(Dispatchers.IO) {
+                    val root = StorageManager.getMusicFolder(appContext)
+                    root?.findFile(track.filename)?.uri
+                        ?: root?.findFile(folder)?.findFile(track.filename)?.uri
+                }
+                uri?.toString()
             }
-            val uri: Uri? = withContext(Dispatchers.IO) {
-                val root = StorageManager.getMusicFolder(appContext)
-                // Neue Struktur: alle Songs direkt im einen Musikordner.
-                // Fallback fuer bestehende Installationen mit Unterordnern.
-                root?.findFile(track.filename)?.uri
-                    ?: root?.findFile(folder)?.findFile(track.filename)?.uri
-            }
+            if (generation != loadGeneration) return@launch
             val c = awaitController() ?: return@launch
-            if (uri == null) {
+            if (generation != loadGeneration) return@launch
+            if (mediaUri == null) {
+                // Alten Ton stoppen, damit kein vorheriger Song weiterklingt.
+                c.stop()
                 _state.update { it.copy(isPlaying = false) }
                 return@launch
             }
-            c.setMediaItem(MediaItem.fromUri(uri))
-            applyPlayerRepeatMode()
-            fadingIn = true
-            c.volume = if (fadeSeconds > 0) 0f else 1f
-            c.prepare()
-            c.play()
+            onlineStreamUrl = mediaUri.takeIf { folder == "online" }
+            startPlayback(c, mediaUri)
         }
+    }
+
+    private fun startPlayback(c: MediaController, uri: String) {
+        c.setMediaItem(MediaItem.fromUri(uri))
+        applyPlayerRepeatMode()
+        fadingIn = true
+        c.volume = if (fadeSeconds > 0) 0f else 1f
+        c.prepare()
+        c.play()
     }
 
     /** Wartet kurz, bis die MediaController-Verbindung steht (Service startet asynchron). */
@@ -304,7 +309,14 @@ class PlaybackController(context: Context) {
     private fun nextIndex(s: PlaybackState): Int? {
         if (s.queue.isEmpty()) return null
         if (s.shuffle && s.queue.size > 1) {
-            return (s.queue.indices - s.queueIndex).random()
+            shufflePlayed.add(s.queueIndex)
+            if (s.repeatMode == PlaybackState.Repeat.OFF) {
+                // Jeden Song genau einmal, dann Ende (kein endlos Shuffeln).
+                val remaining = s.queue.indices.filter { it !in shufflePlayed }
+                return remaining.randomOrNull()
+            }
+            val others = s.queue.indices.filter { it != s.queueIndex }
+            return others.random()
         }
         val next = s.queueIndex + 1
         return when {

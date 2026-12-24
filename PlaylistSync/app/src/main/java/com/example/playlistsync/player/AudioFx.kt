@@ -30,6 +30,7 @@ object AudioFx {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var savedBandLevels: List<Short> = emptyList()
 
     private val _state = MutableStateFlow(AudioFxState())
     val state: StateFlow<AudioFxState> = _state.asStateFlow()
@@ -52,10 +53,26 @@ object AudioFx {
                     bandLevels = List(e.numberOfBands.toInt()) { b -> e.getBandLevel(b.toShort()) }
                 )
             }
+            if (savedBandLevels.isNotEmpty()) {
+                savedBandLevels.forEachIndexed { band, level ->
+                    runCatching { e.setBandLevel(band.toShort(), level) }
+                }
+                _state.update { s ->
+                    s.copy(
+                        presetIndex = -1,
+                        bandLevels = List(e.numberOfBands.toInt()) { b -> e.getBandLevel(b.toShort()) }
+                    )
+                }
+            }
             applyDesired()
         } catch (e: Exception) {
             _state.update { it.copy(attached = false) }
         }
+    }
+
+    /** Gespeicherte Bandpegel werden beim Attach auf die Audio-Session angewendet. */
+    fun setSavedBandLevels(levels: List<Short>) {
+        savedBandLevels = levels
     }
 
     fun setEnabled(enabled: Boolean) {

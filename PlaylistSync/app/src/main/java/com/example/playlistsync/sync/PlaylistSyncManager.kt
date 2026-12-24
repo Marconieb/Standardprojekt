@@ -64,12 +64,12 @@ object PlaylistSyncManager {
         }
 
         val stored = AppPlaylistStore.find(context, ref.playlistId)
-        val existingIndex = stored?.let { PlaylistIndex(it.id, it.name, it.lastSynced, it.tracks, it.coverUrl, it.source) }
+        val existingIndex = stored?.let {
+            PlaylistIndex(it.safeId, it.safeName, it.lastSynced.orEmpty(), it.safeTracks, it.coverUrl, it.safeSource)
+        }
         val existingTracks = existingIndex?.tracks ?: mutableListOf()
         val existingIds = existingTracks.map { it.spotifyTrackId }.toSet()
         val remoteIds = ref.trackIds.toSet()
-        // Bereits in OTHEREN Playlists vorhandene Songs nie erneut herunterladen.
-        val alreadyOnDevice = AppPlaylistStore.allDownloadedFiles(context)
 
         // Entfernte Songs werden NUR aus der Playlist-Zuordnung genommen,
         // die Audiodatei bleibt im gemeinsamen Musikordner (andere Playlists
@@ -91,8 +91,8 @@ object PlaylistSyncManager {
 
         coroutineScope {
             val failed = mutableListOf<String>()
-            // Dateinamen, die bereits einem Index-Eintrag gehoeren.
-            val ownedFilenames = remainingTracks.map { it.filename }.toMutableSet()
+            // Alle Dateinamen im gemeinsamen Ordner, damit zwei Tracks sich nicht ueberschreiben.
+            val ownedFilenames = AppPlaylistStore.allDownloadedFiles(context).toMutableSet()
             var prefetched: kotlinx.coroutines.Deferred<TrackSearch>? = null
             for ((processed, trackId) in newIds.withIndex()) {
                 val index = processed + 1
@@ -143,9 +143,7 @@ object PlaylistSyncManager {
             }
         }
 
-        // Auch bei Abbruch/Fehler sichern: bereits geladene Songs stehen sonst
-        // nicht im Index und der naechste Lauf laedt sie erneut (Duplikate).
-        persistIndex(context, folder, ref, remainingTracks)
+        cleanupCacheDir(cacheDir)
 
         emit(SyncEvent.Finished)
     }
@@ -190,37 +188,40 @@ object PlaylistSyncManager {
             return false
         }
         val stored = AppPlaylistStore.find(context, playlistId)
-        val tracks = stored?.tracks ?: mutableListOf()
+        val tracks = stored?.safeTracks ?: mutableListOf()
         if (tracks.any { it.spotifyTrackId == trackId }) {
             emit(SyncEvent.Status("Song ist bereits vorhanden."))
             return true
         }
 
         val cacheDir = prepareCacheDir(context)
-        val search = searchTrack(ref, trackId)
-        val added = finishTrack(
-            context, folder, search, trackId,
-            index = 1, total = 1,
-            format = format, album = ref.name, cacheDir = cacheDir,
-            ownedFilenames = tracks.map { it.filename }.toSet(),
-            emit = emit
-        )
-        if (added == null) return false
+        try {
+            val search = searchTrack(ref, trackId)
+            val added = finishTrack(
+                context, folder, search, trackId,
+                index = 1, total = 1,
+                format = format, album = ref.name, cacheDir = cacheDir,
+                ownedFilenames = AppPlaylistStore.allDownloadedFiles(context),
+                emit = emit
+            ) ?: return false
 
-        tracks.add(added)
-        AppPlaylistStore.upsert(
-            context,
-            AppPlaylistStore.StoredPlaylist(
-                id = stored?.id ?: ref.playlistId,
-                name = stored?.name ?: ref.name,
-                source = stored?.source ?: ref.source,
-                coverUrl = stored?.coverUrl ?: ref.coverUrl,
-                lastSynced = nowTimestamp(),
-                tracks = tracks
+            tracks.add(added)
+            AppPlaylistStore.upsert(
+                context,
+                AppPlaylistStore.StoredPlaylist(
+                    id = stored?.safeId ?: ref.playlistId,
+                    name = stored?.safeName ?: ref.name,
+                    source = stored?.safeSource ?: ref.source,
+                    coverUrl = stored?.coverUrl ?: ref.coverUrl,
+                    lastSynced = nowTimestamp(),
+                    tracks = tracks
+                )
             )
-        )
-        emit(SyncEvent.Finished)
-        return true
+            emit(SyncEvent.Finished)
+            return true
+        } finally {
+            cleanupCacheDir(cacheDir)
+        }
     }
 
     /**
@@ -248,25 +249,30 @@ object PlaylistSyncManager {
         )
         val best = MatchScorer.Candidate(info.id, info.title, info.duration?.toInt(), url)
         val existing = AppPlaylistStore.find(context, "soundcloud")
-        val added = finishTrack(
-            context, folder, TrackSearch(track, best, null), track.spotifyTrackId,
-            index = 1, total = 1, format = format, album = "SoundCloud",
-            cacheDir = prepareCacheDir(context),
-            ownedFilenames = existing?.tracks?.map { it.filename }?.toSet() ?: emptySet(),
-            emit = emit,
-            coverOverride = info.thumbnail.ifBlank { null }
-        )
-        if (added != null) {
-            val tracks = existing?.tracks ?: mutableListOf()
-            if (tracks.none { it.spotifyTrackId == added.spotifyTrackId }) tracks.add(added)
-            AppPlaylistStore.upsert(
-                context,
-                AppPlaylistStore.StoredPlaylist(
-                    id = "soundcloud", name = "SoundCloud", source = "soundcloud",
-                    coverUrl = existing?.coverUrl, lastSynced = nowTimestamp(), tracks = tracks
-                )
+        val cacheDir = prepareCacheDir(context)
+        try {
+            val added = finishTrack(
+                context, folder, TrackSearch(track, best, null), track.spotifyTrackId,
+                index = 1, total = 1, format = format, album = "SoundCloud",
+                cacheDir = cacheDir,
+                ownedFilenames = AppPlaylistStore.allDownloadedFiles(context),
+                emit = emit,
+                coverOverride = info.thumbnail.ifBlank { null }
             )
-            emit(SyncEvent.Finished)
+            if (added != null) {
+                val tracks = existing?.safeTracks ?: mutableListOf()
+                if (tracks.none { it.spotifyTrackId == added.spotifyTrackId }) tracks.add(added)
+                AppPlaylistStore.upsert(
+                    context,
+                    AppPlaylistStore.StoredPlaylist(
+                        id = "soundcloud", name = "SoundCloud", source = "soundcloud",
+                        coverUrl = existing?.coverUrl, lastSynced = nowTimestamp(), tracks = tracks
+                    )
+                )
+                emit(SyncEvent.Finished)
+            }
+        } finally {
+            cleanupCacheDir(cacheDir)
         }
     }
 
@@ -289,24 +295,29 @@ object PlaylistSyncManager {
             durationMs = (candidate.durationSec ?: 0) * 1000L
         )
         val existing = AppPlaylistStore.find(context, "single-songs")
-        val added = finishTrack(
-            context, folder, TrackSearch(track, candidate, null), track.spotifyTrackId,
-            index = 1, total = 1, format = format, album = "Einzelne Songs",
-            cacheDir = prepareCacheDir(context),
-            ownedFilenames = existing?.tracks?.map { it.filename }?.toSet() ?: emptySet(),
-            emit = emit
-        )
-        if (added != null) {
-            val tracks = existing?.tracks ?: mutableListOf()
-            if (tracks.none { it.spotifyTrackId == added.spotifyTrackId }) tracks.add(added)
-            AppPlaylistStore.upsert(
-                context,
-                AppPlaylistStore.StoredPlaylist(
-                    id = "single-songs", name = "Einzelne Songs", source = "youtube",
-                    coverUrl = existing?.coverUrl, lastSynced = nowTimestamp(), tracks = tracks
-                )
+        val cacheDir = prepareCacheDir(context)
+        try {
+            val added = finishTrack(
+                context, folder, TrackSearch(track, candidate, null), track.spotifyTrackId,
+                index = 1, total = 1, format = format, album = "Einzelne Songs",
+                cacheDir = cacheDir,
+                ownedFilenames = AppPlaylistStore.allDownloadedFiles(context),
+                emit = emit
             )
-            emit(SyncEvent.Finished)
+            if (added != null) {
+                val tracks = existing?.safeTracks ?: mutableListOf()
+                if (tracks.none { it.spotifyTrackId == added.spotifyTrackId }) tracks.add(added)
+                AppPlaylistStore.upsert(
+                    context,
+                    AppPlaylistStore.StoredPlaylist(
+                        id = "single-songs", name = "Einzelne Songs", source = "youtube",
+                        coverUrl = existing?.coverUrl, lastSynced = nowTimestamp(), tracks = tracks
+                    )
+                )
+                emit(SyncEvent.Finished)
+            }
+        } finally {
+            cleanupCacheDir(cacheDir)
         }
     }
 
@@ -358,14 +369,16 @@ object PlaylistSyncManager {
         }
 
         // DOPPEL-PRUEFUNG: Song bereits in irgendeiner Playlist vorhanden ->
-        // nicht erneut herunterladen, sondern die bestehende Zuordnung uebernehmen.
-        val existingTrack = AppPlaylistStore.load(context).flatMap { it.tracks }
+        // nicht erneut herunterladen. Die Track-ID der AKTUELLEN Playlist wird
+        // beibehalten, damit andere Playlists nicht dauerhaft "fehlend" bleiben.
+        val existingTrack = AppPlaylistStore.load(context).flatMap { it.safeTracks }
             .firstOrNull { it.title.equals(track.title, ignoreCase = true) &&
-                it.artist.equals(track.artist, ignoreCase = true) }
+                (it.artist.equals(track.artist, ignoreCase = true) ||
+                    track.artist == "YouTube" || track.artist == "Online-Vorschlag") }
         if (existingTrack != null) {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FERTIG))
             emit(SyncEvent.Status("Bereits vorhanden (uebersprungen): $label"))
-            return existingTrack
+            return existingTrack.copy(spotifyTrackId = track.spotifyTrackId)
         }
 
         var convertedFile: File? = null
@@ -401,9 +414,14 @@ object PlaylistSyncManager {
             }
             var finalFilename = "$baseName.$outputExt"
             if (finalFilename in ownedFilenames) {
-                // Nur bei echter Kollision mit einem anderen Index-Eintrag umbenennen.
-                // Verwaiste Dateien (abgebrochener Lauf) werden einfach ueberschrieben.
-                finalFilename = "$baseName [${track.spotifyTrackId.take(8)}].$outputExt"
+                // Bei Kollision im gemeinsamen Ordner Track-ID anhaengen;
+                // bei weiterer Kollision zusaetzlichen Zaehler verwenden.
+                var suffix = track.spotifyTrackId.take(8)
+                var attempt = 1
+                while ("$baseName [$suffix].$outputExt" in ownedFilenames) {
+                    suffix = "${track.spotifyTrackId.take(8)}_${attempt++}"
+                }
+                finalFilename = "$baseName [$suffix].$outputExt"
             }
             val ok = AudioConverter.convert(
                 downloaded.path, targetFile.absolutePath, format,
@@ -426,6 +444,8 @@ object PlaylistSyncManager {
                 youtubeId = search.best.videoId,
                 coverUrl = coverUrl
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FEHLGESCHLAGEN))
             emit(SyncEvent.Status("Fehlgeschlagen: $label (${e.message ?: "Unbekannter Fehler"})"))
@@ -451,15 +471,19 @@ object PlaylistSyncManager {
     }
 
     /**
-     * Leerer Arbeitsordner fuer einen neuen Lauf. Raeumt Reste eines
-     * abgebrochenen Syncs weg (Prozess-Tod laesst raw- und converted-Dateien liegen).
+     * Eigener Arbeitsordner pro Lauf, damit ein abgebrochener und ein neuer
+     * Sync sich nicht gegenseitig die raw-/converted-Dateien loeschen.
      */
     private fun prepareCacheDir(context: Context): File =
-        File(context.cacheDir, "download_tmp").apply {
-            mkdirs()
-            listFiles()?.forEach { it.delete() }
-        }
+        File(context.cacheDir, "download_tmp_${System.nanoTime()}").apply { mkdirs() }
+
+    private fun cleanupCacheDir(dir: File) {
+        dir.listFiles()?.forEach { it.delete() }
+        dir.delete()
+    }
 
     private fun nowTimestamp(): String =
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(Date())
 }

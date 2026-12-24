@@ -146,6 +146,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         AudioFx.setEnabled(prefs().getBoolean(KEY_EQ_ENABLED, false))
         AudioFx.setPreset(prefs().getInt(KEY_EQ_PRESET, -1))
         AudioFx.setBass(prefs().getInt(KEY_EQ_BASS, 0))
+        prefs().getString(KEY_EQ_BANDS, null)?.let { raw ->
+            val levels = raw.split(',').mapNotNull { it.toShortOrNull() }
+            AudioFx.setSavedBandLevels(levels)
+        }
         // Automatischer App-Musikordner; in Einstellungen aenderbar.
         val storedFolder = prefs().getString(KEY_STORAGE_FOLDER, null)
             ?: StorageManager.defaultMusicFolderPath(getApplication())
@@ -155,7 +159,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             hasStorageFolder = true,
             storageFolder = storedFolder
         ) }
-        refreshStorageState()
         refreshLocalPlaylists()
         loadHomeSuggestions()
     }
@@ -241,12 +244,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Bricht den laufenden Sync ab; bereits geladene Songs bleiben im Index erhalten. */
     fun cancelSync() {
+        syncCancelled = true
+        pendingSyncs.clear()
         syncJob?.cancel()
-        syncJob = null
         SyncForegroundService.stop(getApplication())
-        _uiState.update { it.copy(isBusy = false, currentSong = null) }
         appendLine("Sync abgebrochen.")
     }
+
+    /** Gesetzt bei explizitem Abbruch, damit finally die Warteschlange nicht fortsetzt. */
+    private var syncCancelled = false
 
     fun onLinkChanged(value: String) {
         // Persistieren: ueberlebt Prozess-Tod / abgebrochene Syncs, damit der
@@ -298,6 +304,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             .remove(KEY_PROFILE_NAME)
             .remove(KEY_PROFILE_EMAIL)
             .remove(KEY_PROFILE_PICTURE)
+            .remove(KEY_ACCOUNT_EMAIL)
+            .remove(KEY_ACCOUNT_SALT)
+            .remove(KEY_ACCOUNT_HASH)
             .apply()
         _uiState.update {
             it.copy(profileName = null, profileEmail = null, profilePicture = null, profileError = null)
@@ -336,6 +345,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     .putString(KEY_ACCOUNT_SALT, salt)
                     .putString(KEY_ACCOUNT_HASH, hashPassword(password, salt))
                     .putString(KEY_PROFILE_NAME, name.trim().ifEmpty { mail.substringBefore("@") })
+                    .putString(KEY_PROFILE_EMAIL, mail)
                     .apply()
                 _uiState.update {
                     it.copy(
@@ -358,32 +368,31 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             !isValidEmail(mail) -> onProfileError("Bitte eine gueltige E-Mail-Adresse eingeben.")
             savedMail == null || salt == null || hash == null -> onProfileError("Kein Konto vorhanden - bitte erstellen.")
             mail != savedMail || hashPassword(password, salt) != hash -> onProfileError("E-Mail oder Passwort ist falsch.")
-            else -> _uiState.update {
-                it.copy(
-                    profileName = prefs().getString(KEY_PROFILE_NAME, null) ?: mail.substringBefore("@"),
-                    profileEmail = mail,
-                    profileError = null
-                )
+            else -> {
+                val displayName = prefs().getString(KEY_PROFILE_NAME, null) ?: mail.substringBefore("@")
+                prefs().edit()
+                    .putString(KEY_PROFILE_NAME, displayName)
+                    .putString(KEY_PROFILE_EMAIL, mail)
+                    .apply()
+                _uiState.update {
+                    it.copy(profileName = displayName, profileEmail = mail, profileError = null)
+                }
             }
         }
     }
 
     fun onStorageFolderPicked(uri: Uri) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { StorageManager.persistTreeUri(getApplication(), uri) }
-            prefs().edit().putString(KEY_STORAGE_FOLDER, uri.toString()).apply()
-            _uiState.update { it.copy(hasStorageFolder = true, storageFolder = uri.toString()) }
-            refreshLocalPlaylists()
-        }
-    }
-
-    private fun refreshStorageState() {
-        // SAF-Zugriffe nie auf dem Main-Thread: SharedPreferences + Binder-Calls.
-        viewModelScope.launch {
-            val hasFolder = withContext(Dispatchers.IO) {
-                StorageManager.getRootTreeUri(getApplication()) != null
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { StorageManager.persistTreeUri(getApplication(), uri) }.isSuccess
             }
-            _uiState.update { it.copy(hasStorageFolder = hasFolder) }
+            if (ok) {
+                prefs().edit().putString(KEY_STORAGE_FOLDER, uri.toString()).apply()
+                _uiState.update { it.copy(hasStorageFolder = true, storageFolder = uri.toString(), errorMessage = null) }
+                refreshLocalPlaylists()
+            } else {
+                _uiState.update { it.copy(errorMessage = "Speicherort konnte nicht gemerkt werden (Berechtigung).") }
+            }
         }
     }
 
@@ -394,13 +403,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val context = getApplication<Application>()
                 AppPlaylistStore.load(context).map { stored ->
                     LocalPlaylistSummary(
-                        folderName = stored.id,
-                        spotifyPlaylistId = stored.id,
-                        name = stored.name,
-                        trackCount = stored.tracks.size,
-                        lastSynced = stored.lastSynced,
-                        coverUrl = stored.coverUrl ?: stored.tracks.firstOrNull()?.coverUrl,
-                        source = stored.source
+                        folderName = stored.safeId,
+                        spotifyPlaylistId = stored.safeId,
+                        name = stored.safeName,
+                        trackCount = stored.safeTracks.size,
+                        lastSynced = stored.lastSynced.orEmpty(),
+                        coverUrl = stored.coverUrl ?: stored.safeTracks.firstOrNull()?.coverUrl,
+                        source = stored.safeSource
                     )
                 }
             }
@@ -438,23 +447,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     detailPlaylist = PlaylistDetailState(
-                        folderName = stored.id,
-                        name = stored.name,
-                        spotifyPlaylistId = stored.id,
-                        lastSynced = stored.lastSynced,
-                        tracks = stored.tracks.toList(),
-                        source = stored.source,
-                        coverUrl = stored.coverUrl ?: stored.tracks.firstOrNull()?.coverUrl
+                        folderName = stored.safeId,
+                        name = stored.safeName,
+                        spotifyPlaylistId = stored.safeId,
+                        lastSynced = stored.lastSynced.orEmpty(),
+                        tracks = stored.safeTracks.toList(),
+                        source = stored.safeSource,
+                        coverUrl = stored.coverUrl ?: stored.safeTracks.firstOrNull()?.coverUrl
                     )
                 )
             }
-            loadRemoteIds(stored.id, stored.source)
+            loadRemoteIds(stored.safeId, stored.safeSource)
         }
     }
 
-    /** Vergleicht den lokalen Index mit der aktuellen Spotify-Playlist (Status ok/fehlend/veraltet). */
+    /** Vergleicht den lokalen Index mit der aktuellen Spotify/Deezer-Playlist. */
     private fun loadRemoteIds(playlistId: String, source: String = "spotify") {
-        if (playlistId.isBlank()) return
+        // Lokale Sammlungen (SoundCloud/Einzelne Songs) haben keine Remote-Quelle.
+        if (playlistId.isBlank() || source == "soundcloud" || source == "youtube") return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(detailPlaylist = it.detailPlaylist?.copy(isLoadingRemote = true, remoteError = null))
@@ -508,12 +518,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(isBusy = true, errorMessage = null, statusLines = emptyList(), currentSong = null)
         }
+        syncCancelled = false
         SyncForegroundService.start(context, "Lade fehlenden Song nach...")
         syncJob = viewModelScope.launch {
             try {
-                PlaylistSyncManager.syncSingleTrack(
-                    context, sourceFor(detail.source), detail.spotifyPlaylistId, trackId, _uiState.value.selectedFormat
-                ) { appendEvent(it) }
+                withContext(Dispatchers.IO) {
+                    PlaylistSyncManager.syncSingleTrack(
+                        context, sourceFor(detail.source), detail.spotifyPlaylistId, trackId, _uiState.value.selectedFormat
+                    ) { appendEvent(it) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
                 appendLine("Fehler: ${e.message}")
@@ -522,8 +537,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isBusy = false, currentSong = null) }
                 refreshLocalPlaylists()
                 _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
-                // Warteschlange von "Alle aktualisieren" weiterfuehren.
-                if (pendingSyncs.isNotEmpty()) {
+                if (!syncCancelled && pendingSyncs.isNotEmpty()) {
                     val next = pendingSyncs.removeFirst()
                     onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
                 }
@@ -556,6 +570,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onUpdateClicked(playlistId: String, source: String = "spotify") {
+        if (source == "soundcloud" || source == "youtube") {
+            appendLine("Lokale Sammlung '$playlistId' hat keine Online-Quelle zum Abgleichen.")
+            return
+        }
         startSync(sourceFor(source), playlistId, source)
     }
 
@@ -590,10 +608,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(isBusy = true, currentSong = null, statusLines = listOf("SoundCloud-Download gestartet..."), errorMessage = null)
         }
+        syncCancelled = false
         SyncForegroundService.start(context, "Lade SoundCloud-Song...")
         syncJob = viewModelScope.launch {
             try {
-                PlaylistSyncManager.downloadDirect(context, url, _uiState.value.selectedFormat) { appendEvent(it) }
+                withContext(Dispatchers.IO) {
+                    PlaylistSyncManager.downloadDirect(context, url, _uiState.value.selectedFormat) { appendEvent(it) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
                 appendLine("Fehler: ${e.message}")
@@ -623,6 +646,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val suggestions = RadioRecommender.suggestionsFor(candidate.title, "Online", count = 8)
             val queue = listOf(candidate) + suggestions.filterNot { it.videoId == candidate.videoId }
+            RadioRecommender.markAllHeard(queue.map { it.videoId })
             val tracks = queue.map { c ->
                 IndexedTrack(
                     spotifyTrackId = c.videoId,
@@ -648,17 +672,23 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onDownloadCurrentTrack() {
         val track = playback.state.value.track ?: return
         val videoId = (track.youtubeId ?: "").ifBlank { track.spotifyTrackId }
-        if (AppPlaylistStore.containsSong(getApplication(), track.title, track.artist)) {
-            appendLine("Bereits vorhanden: ${track.title}")
-            return
+        viewModelScope.launch {
+            val exists = withContext(Dispatchers.IO) {
+                AppPlaylistStore.containsSong(getApplication(), track.title, track.artist)
+            }
+            if (exists) {
+                appendLine("Bereits vorhanden: ${track.title}")
+                return@launch
+            }
+            onDownloadCandidate(
+                MatchScorer.Candidate(
+                    videoId = videoId,
+                    title = track.title,
+                    durationSec = (track.durationMs / 1000).toInt(),
+                    url = "https://www.youtube.com/watch?v=$videoId"
+                )
+            )
         }
-        val candidate = MatchScorer.Candidate(
-            videoId = videoId,
-            title = track.title,
-            durationSec = (track.durationMs / 1000).toInt(),
-            url = "https://www.youtube.com/watch?v=$videoId"
-        )
-        onDownloadCandidate(candidate)
     }
 
     /** Sucht Einzelsongs auf YouTube (ohne Playlist-Link). */
@@ -671,9 +701,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(isSearching = true, songQuery = "", searchResults = emptyList(),
                 searchHistory = history, errorMessage = null)
         }
+        val scopedQuery = when (_uiState.value.searchFilter) {
+            1 -> "$query song audio"
+            2 -> "$query playlist"
+            3 -> "$query band artist"
+            else -> query
+        }
         viewModelScope.launch {
             try {
-                val results = YtDlpBridge.searchCandidates(query, limit = 12)
+                val results = YtDlpBridge.searchCandidates(scopedQuery, limit = 12)
                 _uiState.update { it.copy(searchResults = results, isSearching = false) }
             } catch (e: Exception) {
                 _uiState.update {
@@ -694,10 +730,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(isBusy = true, currentSong = null, statusLines = listOf("Lade ${candidate.title}..."), errorMessage = null)
         }
+        syncCancelled = false
         SyncForegroundService.start(context, "Lade Song...")
         syncJob = viewModelScope.launch {
             try {
-                PlaylistSyncManager.downloadCandidate(context, candidate, _uiState.value.selectedFormat) { appendEvent(it) }
+                withContext(Dispatchers.IO) {
+                    PlaylistSyncManager.downloadCandidate(context, candidate, _uiState.value.selectedFormat) { appendEvent(it) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
                 appendLine("Fehler: ${e.message}")
@@ -723,12 +764,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         // Foreground-Service: Android darf den Prozess sonst mitten im Sync beenden.
+        syncCancelled = false
         SyncForegroundService.start(context, "Synchronisiere Playlist...")
         syncJob = viewModelScope.launch {
             try {
-                PlaylistSyncManager.sync(context, source, playlistId, _uiState.value.selectedFormat) { event ->
-                    appendEvent(event)
+                withContext(Dispatchers.IO) {
+                    PlaylistSyncManager.sync(context, source, playlistId, _uiState.value.selectedFormat) { event ->
+                        appendEvent(event)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
                 appendLine("Fehler: ${e.message}")
@@ -737,8 +783,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isBusy = false, currentSong = null) }
                 refreshLocalPlaylists()
                 _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
-                // Warteschlange von "Alle aktualisieren" weiterfuehren.
-                if (pendingSyncs.isNotEmpty()) {
+                if (!syncCancelled && pendingSyncs.isNotEmpty()) {
                     val next = pendingSyncs.removeFirst()
                     onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
                 }
