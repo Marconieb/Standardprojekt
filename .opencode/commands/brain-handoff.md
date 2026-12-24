@@ -1,13 +1,12 @@
 ---
-description: "Eine kurze Übergabe für eine längere Aufgabe speichern"
+description: "Aktuellen Arbeitsstand für eine Fortsetzung speichern"
 ---
 
-Erstelle für die folgende Aufgabe eine kurze Notiz unter
-`docs/wiki/handoffs/`. Nutze einen aussagekräftigen Dateinamen und
-überschreibe keine fremde Notiz. Enthalten sein sollen Ziel, aktueller Stand,
-geänderte Dateien, tatsächlich ausgeführte Prüfungen, offene Entscheidungen
-und der nächste konkrete Schritt. Verlinke relevante Quellen.
+Wähle einen eindeutigen kurzen Aufgabennamen. Speichere mit
+`python tools/work_checkpoint.py save` Ziel, erledigte Schritte, tatsächliche
+Prüfergebnisse, nächsten Schritt und offene Entscheidungen. Nutze die Optionen
+`--goal`, `--done`, `--check`, `--next`, `--blocker`. Bei einem eigenen bereits
+bestehenden Stand `--update` verwenden und den vollständigen Stand übergeben.
+Beachte den Zusatz des Nutzers und erfinde keine Prüfergebnisse.
 
 Aufgabe: $ARGUMENTS
-
-Nutze den aktuellen Aufgabenkontext, wenn kein Zusatz angegeben ist.

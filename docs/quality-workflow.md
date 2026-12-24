@@ -6,7 +6,7 @@ Aus dem Projektordner `python tools/quality_check.py --mode quick` ausführen.
 Der Lauf prüft Wiki-Verweise, Skill-Testfälle und Git-Diff-Formatierung.
 `--mode android` und `--mode all` ergänzen lokale Android-Unit-Tests über Gradle
 mit `--offline`. Dazu müssen JDK, Android SDK und Abhängigkeiten vorhanden sein.
-Geräte- und visuelle Tests sind gesondert durchzuführen.
+Mit `--mode ui` laufen die schnellen Prüfungen und die Compose-Gerätetests. `--mode all` ergänzt die Gerätetests zum Android-Modus. Dafür wird das Android-36-AOSP-x86_64-Systemabbild benötigt.
 
 In OpenCode steht `/quality` zur Verfügung. Bei Änderungen am Android-Code
 den Android-Modus wählen. Fehlerursachen untersuchen und nach Korrekturen die
@@ -44,3 +44,6 @@ festhalten und den Abschlusscheck als blockiert melden.
 
 Der am 24.12.2026 geprüfte Ausgangsstand bestand Build und Unit-Tests, während
 Lint drei Fehler und zwanzig Warnungen meldete. Gerätetests bleiben gesondert.
+## Gerätetests
+
+Einmalig im Android SDK Manager das Systemabbild Android 36, Default, x86_64 installieren. Aus PlaylistSync kann alternativ `gradlew.bat :app:pixel2api36Setup` verwendet werden. Danach führt `python tools/quality_check.py --mode ui` den verwalteten Pixel-2-Emulator aus. Die Tests starten und beenden ihren eigenen Emulator. Hardwarebeschleunigung muss verfügbar sein.

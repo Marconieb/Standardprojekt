@@ -1,5 +1,6 @@
 """Run local checks. Android mode is the build, unit-test and lint gate."""
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -33,16 +34,38 @@ def check_wiki():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--mode', choices=['quick', 'android', 'all'], default='quick')
+    parser.add_argument('--mode', choices=['quick', 'android', 'ui', 'all'], default='quick')
     args = parser.parse_args()
     ok = check_wiki()
     commands = [([sys.executable, str(ROOT / 'tools/test_skill_routing.py')], ROOT),
                 (['git', 'diff', '--check'], ROOT)]
+    commands.extend([
+        (['node', '--test', str(ROOT / 'tools/tests/playlist-bounded-fallback.test.mjs')], ROOT),
+        ([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(ROOT / 'tools/tests'), '-p', 'test_*.py'], ROOT),
+    ])
     if args.mode in ('android', 'all'):
         android = ROOT / 'PlaylistSync'
         commands.append(([str(android / 'gradlew.bat'), ':app:assembleDebug',
                           ':app:testDebugUnitTest', ':app:lintDebug', '--offline',
                           '--console=plain'], android))
+    if args.mode in ('ui', 'all'):
+        android = ROOT / 'PlaylistSync'
+        sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+        local = android / 'local.properties'
+        if local.exists():
+            for line in local.read_text(encoding='utf-8-sig').splitlines():
+                if line.startswith('sdk.dir='):
+                    sdk = line.split('=', 1)[1].replace(chr(92) + ':', ':').replace(chr(92) * 2, chr(92))
+                    break
+        image = Path(sdk) / 'system-images/android-36/default/x86_64/source.properties' if sdk else None
+        if not image or not image.exists():
+            print('UI-Test blockiert. Android-36-AOSP-x86_64-Systemabbild fehlt. '
+                  'Einmalig im Android SDK Manager installieren oder '
+                  'gradlew.bat :app:pixel2api36Setup aus PlaylistSync ausführen.', flush=True)
+            ok = False
+        else:
+            commands.append(([str(android / 'gradlew.bat'), ':app:pixel2api36DebugAndroidTest',
+                              '--offline', '--console=plain'], android))
     for command, cwd in commands:
         print('Prüfung: ' + ' '.join(command), flush=True)
         try:

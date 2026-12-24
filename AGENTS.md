@@ -71,6 +71,20 @@
   verbleibenden Einschränkungen melden.
 - Auf ausdrücklichen Wunsch des Nutzers (24.12.2026): Nach jeder
   App-Verbesserung den vollständigen Änderungsumfang (Code, Tests, Doku,
-  Werkzeuge) committen und auf `origin/master` pushen, damit der Nutzer den
-  Stand von GitHub aufs Handy laden kann. Nur bei erfolgreichem Gate pushen und
+  Werkzeuge) committen und auf `origin/master` pushen. Zusätzlich die APKs
+  für den Handy-Download in der GitHub-Release aktualisieren: Version in
+  `PlaylistSync/app/build.gradle.kts` erhöhen, Debug- und Release-APK bauen,
+  die Release-APK kurz auf dem Emulator prüfen und beide mit
+  `gh release upload <tag> <pfade> --clobber` ersetzen (Assets
+  `app-debug.apk`, `app-release.apk`); Release-Titel und Notizen mit
+  `gh release edit` pflegen. Nur bei erfolgreichem Gate veröffentlichen und
   keine Geheimnisse oder Testartefakte (z. B. `.test-artifacts/`) einchecken.
+
+## Fortschritt bei längeren Aufgaben
+
+- An Phasenwechseln und vor einer notwendigen Unterbrechung einen Stand mit
+  `python tools/work_checkpoint.py save <name> --goal <ziel> --next <schritt>`
+  speichern. `--done`, `--check` und `--blocker` bei Bedarf wiederholen.
+- Einen bestehenden eigenen Stand mit `--update` und vollständigem aktuellem
+  Inhalt aktualisieren. Fremde Übergaben erhalten. Mit `list` und `show <name>`
+  den Stand lesen und gegen den aktuellen Code prüfen.

@@ -22,6 +22,10 @@ test('retry switches once and a new prompt restores the original model', async (
     event: { async *subscribe() {} },
   };
   const dispose = await plugin.setup(ctx);
+  const probe = { sessionID: 'probe', agent: 'skill-probe', model, error: { status: 429 } };
+  await hooks.retry(probe);
+  assert.equal(probe.decision.retry, false);
+  assert.deepEqual(model, original);
   const first = { sessionID: 's', model, error: { status: 429 } };
   await hooks.retry(first);
   assert.equal(first.decision.retry, true);

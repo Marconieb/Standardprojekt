@@ -167,3 +167,14 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    ohne Absturz; Online-Suche „Daft Punk“ liefert Playlists, Bands und
    gefilterte Songs; Online-Wiedergabe mit Empfehlungs-Autonext („Get Lucky“ →
    „Give Life Back to Music“) und Hörverlauf-Persistenz geprüft.
+8. **GitHub-Veröffentlichung für den Handy-Test (24.12.2026):** Der Nutzer
+   lädt die App als APK aus der GitHub-Release, nicht aus dem Quellcode. Die
+   rollierende Release (Tag `v1.0.0`, Titel jetzt „PlaylistSync v1.5.0“)
+   enthält die Assets `app-release.apk` (signiert, R8-optimiert, empfohlen)
+   und `app-debug.apk`. Nach jeder App-Verbesserung werden beide APKs neu
+   gebaut, die Release-APK kurz auf dem Emulator geprüft und die Assets mit
+   `gh release upload --clobber` ersetzt; Titel und Notizen werden mit
+   `gh release edit` aktualisiert. Die Version in
+   `PlaylistSync/app/build.gradle.kts` wird dabei erhöht (`versionName 1.5.0`,
+   `versionCode 6`). Release-Signatur kommt aus der lokalen, nicht
+   eingecheckten `local.properties` (Keystore außerhalb des Repos).

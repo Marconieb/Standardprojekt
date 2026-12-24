@@ -63,8 +63,8 @@ def main():
         results.append(dict(task=case['task'], expected=case['expectedAny'], selected=selected,
                             matched=matched, exitCode=code))
         print(f"Fall {len(results)}/{len(cases)}: Treffer={matched}; Skills={', '.join(selected)}", flush=True)
-        if len(results) >= 2 and all(r['exitCode'] != 0 for r in results[-2:]):
-            print('Zwei Aufrufe fehlgeschlagen; weitere Aufrufe ausgelassen.', flush=True)
+        if code != 0:
+            print('Technischer Aufruf fehlgeschlagen; weitere Aufrufe ausgelassen.', flush=True)
             break
     out = ROOT / 'tools/agent-tools/artifacts' / f'skill-routing-{datetime.now():%Y%m%d-%H%M%S}.json'
     out.parent.mkdir(parents=True, exist_ok=True)

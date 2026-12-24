@@ -23,6 +23,11 @@ export default {
     const controller = new AbortController();
     const retry = await ctx.session.hook('retry', async (event) => {
       if (!isRateLimit(event.error)) return;
+      // Measurements must stay on the requested model.
+      if (event.agent === 'skill-probe') {
+        event.decision = { retry: false };
+        return;
+      }
       const target = chooseFallback(event.model, attempts.has(event.sessionID));
       if (!target) {
         event.decision = { retry: false };
@@ -59,6 +64,7 @@ export default {
           try {
             const session = await ctx.session.get({ sessionID });
             if (attempts.has(sessionID)) continue;
+            if (session?.agent === 'skill-probe') continue;
             const target = chooseFallback(session?.model, false);
             if (!target) {
               console.warn('[playlist-fallback] Limit erreicht; Aufgabe angehalten.');
