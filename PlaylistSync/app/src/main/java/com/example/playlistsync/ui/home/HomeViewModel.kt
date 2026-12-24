@@ -3,7 +3,6 @@ package com.example.playlistsync.ui.home
 import android.app.Application
 import android.content.Context
 import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.playlistsync.PlaylistSyncApp
@@ -21,7 +20,6 @@ import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.player.RadioRecommender
 import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.AppPlaylistStore
-import com.example.playlistsync.storage.PlaylistIndexStore
 import com.example.playlistsync.storage.StorageManager
 import com.example.playlistsync.sync.PlaylistSyncManager
 import com.example.playlistsync.sync.SyncForegroundService

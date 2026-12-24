@@ -14,7 +14,6 @@ import com.example.playlistsync.model.RemoteTrack
 import com.example.playlistsync.model.SyncEvent
 import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.AppPlaylistStore
-import com.example.playlistsync.storage.PlaylistIndexStore
 import com.example.playlistsync.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
