@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
                     val incoming = sharedLink.value
                     LaunchedEffect(incoming) {
                         if (incoming != null) {
-                            viewModel.onLinkChanged(incoming)
+                            viewModel.onSharedLink(incoming)
                             sharedLink.value = null
                         }
                     }

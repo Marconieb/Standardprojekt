@@ -1,7 +1,7 @@
 ---
-description: Langsameres, stärkeres Modell für komplexe Analyse, Architektur und größere Code-Änderungen
+description: Agent für komplexe Analyse, Architektur und größere Code-Änderungen
 mode: all
-model: opencode/subq-savant-1.4-free
+model: opencode/muse-ember-1.1-free
 color: "#fca5a5"
 ---
 

@@ -1,1 +1,1 @@
-{"name":"playlistsync-agent-tools","version":"1.0.0","private":true,"dependencies":{"agent-browser":"0.45.1","agent-desktop":"1.4.1"}}
+{"name":"playlistsync-agent-tools","version":"1.0.0","private":true,"dependencies":{"@opencode/cli":"2.6.7","agent-browser":"0.45.1","agent-desktop":"1.4.1"}}

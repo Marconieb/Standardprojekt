@@ -12,8 +12,10 @@ import com.example.playlistsync.model.PlaylistRef
 import com.example.playlistsync.model.PlaylistSource
 import com.example.playlistsync.model.RemoteTrack
 import com.example.playlistsync.model.SyncEvent
+import com.example.playlistsync.model.TrackMetadata
 import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.AppPlaylistStore
+import com.example.playlistsync.storage.PlaylistTrackMatcher
 import com.example.playlistsync.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -68,25 +70,12 @@ object PlaylistSyncManager {
             PlaylistIndex(it.safeId, it.safeName, it.lastSynced.orEmpty(), it.safeTracks, it.coverUrl, it.safeSource)
         }
         val existingTracks = existingIndex?.tracks ?: mutableListOf()
-        val existingIds = existingTracks.map { it.spotifyTrackId }.toSet()
-        val remoteIds = ref.trackIds.toSet()
-
-        // Entfernte Songs werden NUR aus der Playlist-Zuordnung genommen,
-        // die Audiodatei bleibt im gemeinsamen Musikordner (andere Playlists
-        // koennen sie weiterhin nutzen).
-        val remainingTracks = if (ref.limitedToEmbed) {
-            existingTracks.toMutableList()
-        } else {
-            existingTracks.filter { it.spotifyTrackId in remoteIds }.toMutableList()
+        val plan = PlaylistMembershipPlan.create(existingTracks, ref.trackIds, ref.limitedToEmbed)
+        val remainingTracks = plan.retained.toMutableList()
+        if (plan.removedCount > 0) {
+            emit(SyncEvent.Status("${plan.removedCount} Song(s) aus der Playlist-Zuordnung entfernt (Dateien bleiben erhalten)."))
         }
-        val removedCount = existingTracks.size - remainingTracks.size
-        if (removedCount > 0) {
-            emit(SyncEvent.Status("$removedCount Song(s) aus der Playlist-Zuordnung entfernt (Dateien bleiben erhalten)."))
-        }
-
-        // 2) Neue Songs suchen, laden, konvertieren, ablegen.
-        // distinct(): dieselbe Track-ID kann in einer Playlist mehrfach vorkommen.
-        val newIds = ref.trackIds.filter { it !in existingIds }.distinct()
+        val newIds = plan.newIds
         val cacheDir = prepareCacheDir(context)
 
         coroutineScope {
@@ -288,10 +277,15 @@ object PlaylistSyncManager {
             emit(SyncEvent.Status("Kein Speicherort gewaehlt."))
             return
         }
+        // Interpret/Titel aus YouTube-Metadaten bereinigen, damit heruntergeladene
+        // Einzelsongs echte Namen statt "Interpret - Titel (Official Video)" tragen.
+        val parsed = TrackMetadata.parse(candidate.title, candidate.channel)
+        val cleanTitle = parsed.title.ifBlank { candidate.title.trim() }.ifBlank { "Unbekannter Titel" }
+        val cleanArtist = parsed.artist.trim()
         val track = RemoteTrack(
             spotifyTrackId = candidate.videoId,
-            title = candidate.title,
-            artist = "YouTube",
+            title = cleanTitle,
+            artist = cleanArtist,
             durationMs = (candidate.durationSec ?: 0) * 1000L
         )
         val existing = AppPlaylistStore.find(context, "single-songs")
@@ -311,7 +305,9 @@ object PlaylistSyncManager {
                     context,
                     AppPlaylistStore.StoredPlaylist(
                         id = "single-songs", name = "Einzelne Songs", source = "youtube",
-                        coverUrl = existing?.coverUrl, lastSynced = nowTimestamp(), tracks = tracks
+                        coverUrl = existing?.coverUrl
+                            ?: "https://i.ytimg.com/vi/${candidate.videoId}/hqdefault.jpg",
+                        lastSynced = nowTimestamp(), tracks = tracks
                     )
                 )
                 emit(SyncEvent.Finished)
@@ -331,8 +327,12 @@ object PlaylistSyncManager {
         trackId: String
     ): TrackSearch {
         // Metadaten jenseits der ersten 100 werden hier lazy nachgeladen.
-        val track = ref.knownTracks[trackId] ?: SpotifyRepository.fetchTrack(trackId)
-            ?: return TrackSearch(null, null, "Metadaten nicht verfuegbar")
+        val known = ref.knownTracks[trackId]
+        val track: RemoteTrack? = known
+            ?: if (ref.source == "deezer") null else SpotifyRepository.fetchTrack(trackId)
+        if (track == null) {
+            return TrackSearch(null, null, "Metadaten nicht verfuegbar")
+        }
         return try {
             val candidates = YtDlpBridge.searchCandidates("${track.artist} ${track.title} audio", limit = 5)
             val best = MatchScorer.pickBest(candidates, track.title, track.artist, track.durationMs)
@@ -372,9 +372,7 @@ object PlaylistSyncManager {
         // nicht erneut herunterladen. Die Track-ID der AKTUELLEN Playlist wird
         // beibehalten, damit andere Playlists nicht dauerhaft "fehlend" bleiben.
         val existingTrack = AppPlaylistStore.load(context).flatMap { it.safeTracks }
-            .firstOrNull { it.title.equals(track.title, ignoreCase = true) &&
-                (it.artist.equals(track.artist, ignoreCase = true) ||
-                    track.artist == "YouTube" || track.artist == "Online-Vorschlag") }
+            .firstOrNull { PlaylistTrackMatcher.matches(it, track.title, track.artist) }
         if (existingTrack != null) {
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.Phase.FERTIG))
             emit(SyncEvent.Status("Bereits vorhanden (uebersprungen): $label"))

@@ -26,3 +26,9 @@ Vorschläge zur Prüfung, Stand 2026-12-24. Sie sind noch keine beschlossenen
 - [Arbeitsregeln](../../AGENTS.md)
 - [Agent-Workflows](../agent-workflows.md)
 - [Architekturübersicht](architektur.md)
+
+## Umgesetzt am 24.12.2026
+
+- [Modellvergleich](modellvergleich.md) durchgeführt und Rollen angepasst.
+- Lokale Speicher- und Matching-Tests ergänzt und mit Gradle ausgeführt.
+- Design-, Browser- und Desktop-Abläufe unter [Werkzeuge](../agent-tools.md) dokumentiert.

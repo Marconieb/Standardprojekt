@@ -23,19 +23,37 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
 
+    // Software-Equalizer (10 feste Baender) statt geraeteabhaengigem AudioFx.
+    // DefaultAudioSink erhaelt den Processor fuer alle PCM-16-Bit-Streams.
     @UnstableApi
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this).build().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true
-            )
-            setHandleAudioBecomingNoisy(true)
+        val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): androidx.media3.exoplayer.audio.AudioSink {
+                return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(AudioFx.processor))
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
         }
+        val player = ExoPlayer.Builder(this)
+            .setRenderersFactory(renderersFactory)
+            .build()
+            .apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    true
+                )
+                setHandleAudioBecomingNoisy(true)
+            }
 
         // Notification immer mit "Nächster Song"-Button - auch bei Online-
         // Streams, bei denen der ExoPlayer nur ein einziges MediaItem hat.
@@ -72,7 +90,7 @@ class PlaybackService : MediaSessionService() {
                     args: android.os.Bundle
                 ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
                     if (customCommand.customAction == ACTION_NEXT) {
-                        sendBroadcast(Intent(ACTION_NEXT_BROADCAST))
+                        sendBroadcast(Intent(ACTION_NEXT_BROADCAST).setPackage(packageName))
                     }
                     return com.google.common.util.concurrent.Futures.immediateFuture(
                         androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS)
@@ -81,12 +99,6 @@ class PlaybackService : MediaSessionService() {
             })
             .build()
 
-        // Equalizer/BassBoost haengen an der Audio-Session von ExoPlayer.
-        player.addListener(object : androidx.media3.common.Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                AudioFx.attach(audioSessionId)
-            }
-        })
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =

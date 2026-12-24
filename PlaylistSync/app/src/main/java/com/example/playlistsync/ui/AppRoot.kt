@@ -68,6 +68,7 @@ import com.example.playlistsync.ui.menu.SideMenu
 import com.example.playlistsync.ui.player.PlayerScreen
 import com.example.playlistsync.ui.profile.ProfileScreen
 import com.example.playlistsync.ui.search.SearchScreen
+import com.example.playlistsync.ui.settings.SettingsScreen
 import com.example.playlistsync.ui.theme.CoverThumb
 
 /** Spotify-artige App-Huelle: Profil oben links, Inhalt, Mini-Player, Bottom-Nav. */
@@ -82,11 +83,16 @@ fun AppRoot(viewModel: HomeViewModel) {
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? -> if (uri != null) viewModel.onStorageFolderPicked(uri) }
 
-    BackHandler(enabled = state.showPlayer || state.detailPlaylist != null || menuOpen) {
+    BackHandler(
+        enabled = state.showPlayer || state.detailPlaylist != null || menuOpen ||
+            state.tab == AppTab.PROFILE || state.tab == AppTab.SETTINGS
+    ) {
         when {
             state.showPlayer -> viewModel.onShowPlayer(false)
             state.detailPlaylist != null -> viewModel.closeDetail()
             menuOpen -> menuOpen = false
+            state.tab == AppTab.PROFILE || state.tab == AppTab.SETTINGS ->
+                viewModel.onTabSelected(AppTab.START)
         }
     }
 
@@ -111,15 +117,11 @@ fun AppRoot(viewModel: HomeViewModel) {
                     when (tab) {
                         AppTab.START -> HomeFeedScreen(
                             state = state,
-                            onLinkChanged = viewModel::onLinkChanged,
-                            onFormatSelected = viewModel::onFormatSelected,
-                            onDownloadClicked = viewModel::onDownloadClicked,
-                            onCancelSync = viewModel::cancelSync,
                             onOpenPlaylist = viewModel::openPlaylist,
+                            onOpenSearch = { viewModel.onTabSelected(AppTab.SEARCH) },
                             onRefreshSuggestions = viewModel::loadHomeSuggestions,
-                            onPlayOnline = viewModel::onPlayOnlineCandidate,
-                            onDownloadCandidate = viewModel::onDownloadCandidate,
-                            onToggleStatus = viewModel::onToggleStatusPanel
+                            onPlayRecommendation = viewModel::onPlayRecommendation,
+                            onDownloadRecommendation = viewModel::onDownloadRecommendation
                         )
                         AppTab.SEARCH -> SearchScreen(
                             state = state,
@@ -136,7 +138,9 @@ fun AppRoot(viewModel: HomeViewModel) {
                             onArtistClicked = { artist ->
                                 viewModel.onSongQueryChanged(artist)
                                 viewModel.onSearchSongsClicked()
-                            }
+                            },
+                            onPlaylistSummaryClicked = viewModel::onPlaylistSummaryClicked,
+                            onCancelSync = viewModel::cancelSync
                         )
                         AppTab.LIBRARY -> LibraryScreen(
                             state = state,
@@ -147,7 +151,8 @@ fun AppRoot(viewModel: HomeViewModel) {
                             onUpdateAll = viewModel::onUpdateAllClicked,
                             onPickFolder = { folderPicker.launch(null) }
                         )
-                        AppTab.PROFILE -> ProfileScreen(
+                        AppTab.PROFILE -> ProfileScreen(viewModel = viewModel)
+                        AppTab.SETTINGS -> SettingsScreen(
                             viewModel = viewModel,
                             onPickStorageFolder = { folderPicker.launch(null) }
                         )
@@ -193,6 +198,7 @@ fun AppRoot(viewModel: HomeViewModel) {
                         progressTotal = state.progressTotal,
                         currentSong = state.currentSong,
                         statusLines = state.statusLines,
+                        errorMessage = state.errorMessage,
                         playingTrackId = playback.track?.spotifyTrackId,
                         isPlaying = playback.isPlaying,
                         onBack = viewModel::closeDetail,

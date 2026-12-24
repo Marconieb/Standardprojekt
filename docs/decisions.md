@@ -109,3 +109,61 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    nicht verfügbar. Die Suchfilter „Playlists“ und „Bands“ zeigen daher lokale
    Playlists bzw. aus Online-Treffern extrahierte Interpreten; Einzelsongs
    kommen aus der YouTube-Suche via yt-dlp.
+
+## Runde 2: Profil/Einstellungen, Equalizer, Online-Qualität, Konten entfernt (24.12.2026)
+
+1. **Profil und Einstellungen getrennt:** Das Seitenmenü hat eigene Einträge
+   „Profil“, „Einstellungen“ und „Lizenz“. „Profil“ enthält nur noch einen
+   lokalen Anzeigenamen (SharedPreferences `profile_name`) – kein Konto, keine
+   E-Mail, kein Passwort, keine Google-Anmeldung. „Einstellungen“ bündelt
+   Speicherort, Standardformat, Überblendung und Equalizer.
+2. **Konten/Login vollständig entfernt:** Die App ist rein privat für den
+   Freundeskreis gedacht (keine Veröffentlichung). Konto- und
+   Login-Bibliotheken (Google Credentials), BuildConfig-Felder und UI-Pfade
+   wurden entfernt; alte Schlüssel (`profile_email`, `profile_picture`,
+   `account_email`, `account_salt`, `account_hash`, `last_link`) werden beim
+   Start bereinigt. Es bleibt bei den Produktgrenzen: kein Nutzer-Login, keine
+   Spotify-Client-ID/Secrets, kein eigener Server.
+3. **10-Band-Equalizer (Spotify-Stil):** Anforderung war ein vertikaler
+   Equalizer mit genau 10 Bändern. Android-Geräte liefern über
+   `android.media.audiofx.Equalizer` meist nur 5 Bänder, daher läuft ein fester
+   10-Band-DSP (ISO-Frequenzen 31 Hz bis 16 kHz) als Media3-`AudioProcessor`
+   (`TenBandEqProcessor` in `player/TenBandEqualizer.kt`), eingehängt über
+   `DefaultAudioSink.Builder.setAudioProcessors` in `PlaybackService`.
+   Einstellungen (ein/aus, Presets, Bandpegel ±12 dB, Bassverstärkung) werden
+   in `playlist_sync_settings` gespeichert und wirken auch auf laufende
+   Wiedergabe. Die DSP-Logik ist ohne Android-Laufzeit testbar
+   (`TenBandEqSpecTest`, `TenBandEqualizerTest`).
+4. **Online-Suche, Playlist-Import über die Suche:** „Playlist hinzufügen“ auf
+   dem Home-Screen wurde entfernt. Stattdessen erkennt das Suchfeld
+   Spotify-/Deezer-Playlist-Links, lädt die Playlist herunter und öffnet sie
+   automatisch. Die Suche liefert Songs (yt-dlp), Playlists (öffentliche
+   Deezer-API ohne Schlüssel) und Bands/Interpreten (Deezer + aus Treffern
+   extrahierte Interpreten). Rauschtreffer (Tutorials, Covers, Remixe, Edits,
+   Full Album/Concert, Schleifen) werden ausgeblendet, solange der Nutzer
+   nicht ausdrücklich danach sucht (`RecommendationFilter.isNoisySearchResult`).
+5. **Bessere Vorschläge und Autoplay:** „Vorschläge für dich“ nutzt den lokalen
+   Hörverlauf (`ListeningHistory`, SharedPreferences `playlist_sync_history`)
+   und die häufigsten Interpreten der Bibliothek als Seeds. Pro Seed werden
+   Deezer-Artist-Radio und YouTube-Auto-Mix (yt-dlp) gemischt, Dedupes und
+   Filter (live/remix/karaoke/reaction/full album …) angewendet sowie bereits
+   Gehörtes ausgeschlossen; Deezer-Charts dienen als Fallback. Wird ein Song
+   aus Suche/Empfehlung online abgespielt, besteht die Queue aus Seed +
+   passenden Empfehlungen; nach dem Ende lädt `loadNextRadioWave()` eine neue
+   Welle. Online-Wiedergabe bleibt eine experimentelle Funktion für den
+   privaten, nicht-kommerziellen Gebrauch (öffentlich zugängliche Quellen,
+   keine Umgehung von Zugriffsbeschränkungen).
+6. **Wiedergabe-/Import-Stabilität:** Media3-Receiver werden mit
+   `RECEIVER_NOT_EXPORTED` registriert; der Broadcast für „Nächster Song“ ist
+   mit `setPackage` explizit an die eigene App gebunden. Altbestände in
+   `app_playlists.json` werden tolerant geparst (nullable Felder, fehlende
+   IDs). Fehlt eine lokale Audiodatei, erscheint eine klare Meldung in
+   Detail-, Home- und Suchansicht statt stillem Abbruch oder Absturz.
+   Fehlgeschlagene Playlist-Importe zeigen die letzte Fehlermeldung
+   („Fehlgeschlagen: …“) in der Suche. Die Detailliste nutzt stabile Keys.
+7. **Live-Prüfung auf Emulator (API 37, 24.12.2026):** Deezer-Playlist
+   „Daft Punk“ (4 Tracks) per Link importiert, automatisch geöffnet, lokal
+   abgespielt inklusive Auto-Next; fehlende Datei erzeugt die Fehlermeldung
+   ohne Absturz; Online-Suche „Daft Punk“ liefert Playlists, Bands und
+   gefilterte Songs; Online-Wiedergabe mit Empfehlungs-Autonext („Get Lucky“ →
+   „Give Life Back to Music“) und Hörverlauf-Persistenz geprüft.

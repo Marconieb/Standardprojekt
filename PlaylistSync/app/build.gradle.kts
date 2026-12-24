@@ -27,6 +27,7 @@ android {
         applicationId = "com.example.playlistsync" // vor Play-Store-Veröffentlichung ändern
         minSdk = 29
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 5
         versionName = "1.4.0"
 
@@ -38,23 +39,20 @@ android {
         }
     }
 
-    buildFeatures {
-        compose = true
-        // Google-Client-ID kommt aus local.properties (leer = nur lokales Profil).
-        buildConfig = true
+    testOptions {
+        managedDevices {
+            localDevices {
+                create("pixel2api36") {
+                    device = "Pixel 2"
+                    apiLevel = 36
+                    systemImageSource = "aosp"
+                }
+            }
+        }
     }
 
-    defaultConfig {
-        buildConfigField(
-            "String", "GOOGLE_WEB_CLIENT_ID",
-            "\"" + (localProps.getProperty("google.webClientId") ?: "") + "\""
-        )
-        // Optionaler Mail-Endpunkt (POST {to, code}) fuer die Code-Mail bei der
-        // Konto-Erstellung - z. B. ein kleiner Server mit SMTP oder ein Mail-Dienst.
-        buildConfigField(
-            "String", "MAIL_ENDPOINT",
-            "\"" + (localProps.getProperty("mail.endpoint") ?: "") + "\""
-        )
+    buildFeatures {
+        compose = true
     }
 
     signingConfigs {
@@ -128,6 +126,12 @@ chaquopy {
 }
 
 dependencies {
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation("junit:junit:4.13.2")
     // Compose BOM 2026.06.01 -> Compose UI 1.11.4, material3 1.4.0 (max. compileSdk 35).
     // Compose 1.12+ würde compileSdk 37 / AGP 9.1+ verlangen.
     // Aktuelle BOM-Liste: https://developer.android.com/jetpack/androidx/compose-bom/repo
@@ -142,11 +146,7 @@ dependencies {
     // Player-Icons (Pause, SkipNext, Repeat, Shuffle, ...); R8 entfernt Ungenutztes.
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Sign in with Google (Credential Manager).
-    implementation("androidx.credentials:credentials:1.6.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
-
+    // Bewusst keine Konto-/Login-Bibliotheken: private Freundeskreis-App ohne Anmeldung.
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")

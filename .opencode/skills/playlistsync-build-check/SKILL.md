@@ -5,15 +5,11 @@ description: Use when changing PlaylistSync Gradle files, dependency versions or
 
 # PlaylistSync build check
 
-1. Read affected Gradle files, the version catalog if present, wrapper properties
-   and relevant decisions in docs/decisions.md.
-2. Identify the exact compatibility question. Verify uncertain or changed
-   versions against current official documentation.
-3. Inspect tools/check_deps.py and tools/verify_ffmpeg.py before running them.
-   Run only checks relevant to the change; report network or tool failures.
-4. Check for the installed JDK and Android SDK. If available, use the project
-   wrapper and the narrowest appropriate Gradle task. Follow gradle-run when
-   applicable and check that its referenced wrapper actually exists.
-5. If the toolchain is unavailable, perform useful static checks and explicitly
-   report that compilation and Android tests remain unverified.
-6. Record the command, outcome and any unresolved compatibility question.
+1. Betroffene Gradle-Dateien, Wrapper und relevante Entscheidungen lesen.
+2. JDK und Android SDK prüfen. Bei vorhandener Toolchain
+   `python tools/quality_check.py --mode android` aus dem Projektstamm ausführen.
+3. Der Lauf umfasst `assembleDebug`, `testDebugUnitTest` und `lintDebug` offline.
+   Exit-Code und Berichte auswerten. Eigene Fehler beheben und erneut prüfen.
+4. Bei fehlender Toolchain oder bestehenden Fehlern `BLOCKIERT` mit konkretem
+   Grund melden. Statische Prüfungen können zusätzlich durchgeführt werden.
+5. Nach drei erfolglosen Versuchen Befehle und Fehler dokumentieren.

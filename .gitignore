@@ -1,0 +1,2 @@
+# Temporäre Prüfartefakte (Screenshots, Logs) nicht ins Repository
+.test-artifacts/

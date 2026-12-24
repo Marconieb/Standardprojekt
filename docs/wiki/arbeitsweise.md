@@ -18,3 +18,8 @@
 
 - [Arbeitsregeln](../../AGENTS.md)
 - [Agent-Workflows](../agent-workflows.md)
+
+## Qualitätsprüfung und Fortsetzung
+
+- [Qualitätsablauf](../quality-workflow.md) beschreibt lokale Prüfungen und Skill-Stichproben.
+- `/quality` führt passende Prüfungen aus. `/resume-work <Übergabe>` setzt eine gespeicherte Aufgabe fort.

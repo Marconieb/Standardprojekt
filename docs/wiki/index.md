@@ -9,3 +9,4 @@
 - [Verbesserungsvorschläge](verbesserungen.md)
 - [Übergabeübersicht](handoffs/README.md)
 - [Änderungslog](log.md)
+- [Modellvergleich](modellvergleich.md)

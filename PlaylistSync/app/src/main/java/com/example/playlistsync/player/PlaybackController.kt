@@ -3,6 +3,7 @@ package com.example.playlistsync.player
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -36,6 +37,7 @@ data class PlaybackState(
     val queue: List<IndexedTrack> = emptyList(),
     val queueIndex: Int = -1,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     /** 0 = aus, 1 = ganze Liste wiederholen, 2 = einen Song in Dauerschleife. */
@@ -60,8 +62,14 @@ class PlaybackController(context: Context) {
     /** Wird gerufen, wenn eine Online-Radio-Queue endet (neue Vorschlaege nachladen). */
     var onOnlineQueueEnd: (() -> Unit)? = null
 
-    /** Wird gerufen, wenn ein Online-Stream nicht aufloesbar ist (Offline-Fallback). */
+    /** Wird gerufen, wenn ein Online-Stream nicht aufloesbar ist (naechster/Fallback). */
     var onOnlineStreamFailed: (() -> Unit)? = null
+
+    /** Wird gerufen, sobald ein Online-Titel erfolgreich aufgeloest wurde. */
+    var onOnlineTrackStarted: (() -> Unit)? = null
+
+    /** Wird gerufen, wenn die lokale Audiodatei eines Titels fehlt. */
+    var onLocalTrackMissing: ((IndexedTrack) -> Unit)? = null
 
     private var controller: MediaController? = null
 
@@ -79,10 +87,13 @@ class PlaybackController(context: Context) {
                 if (intent.action == PlaybackService.ACTION_NEXT_BROADCAST) next()
             }
         }
-        @Suppress("DEPRECATION")
-        appContext.registerReceiver(
+        // Android 14+ verlangt RECEIVER_NOT_EXPORTED fuer interne Broadcasts;
+        // ohne Flag wirft registerReceiver eine SecurityException beim Start.
+        ContextCompat.registerReceiver(
+            appContext,
             nextReceiver,
-            android.content.IntentFilter(PlaybackService.ACTION_NEXT_BROADCAST)
+            IntentFilter(PlaybackService.ACTION_NEXT_BROADCAST),
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
@@ -136,6 +147,26 @@ class PlaybackController(context: Context) {
         shufflePlayed.clear()
         _state.update {
             it.copy(queue = tracks, queueIndex = startIndex, folderName = folderName)
+        }
+        loadCurrent()
+    }
+
+    /** Spielt eine Online-Queue (Radio/Vorschlaege); Stream-URLs werden lazy aufgeloest. */
+    fun playOnlineQueue(tracks: List<IndexedTrack>, startIndex: Int) {
+        if (tracks.isEmpty()) return
+        val idx = startIndex.coerceIn(tracks.indices)
+        shufflePlayed.clear()
+        _state.update {
+            it.copy(
+                queue = tracks,
+                queueIndex = idx,
+                folderName = "online",
+                track = tracks[idx],
+                positionMs = 0,
+                durationMs = tracks[idx].durationMs,
+                isBuffering = true,
+                isPlaying = false
+            )
         }
         loadCurrent()
     }
@@ -231,68 +262,80 @@ class PlaybackController(context: Context) {
         c.volume = volume
     }
 
-    /** Aktueller Online-Stream (Webplayer), falls ein Song online gespielt wird. */
-    private var onlineStreamUrl: String? = null
-
     /** Generationszaehler: veraltete Ladevorgaenge duerfen den aktuellen Track nicht ueberschreiben. */
     private var loadGeneration = 0
     private var loadJob: kotlinx.coroutines.Job? = null
     private val shufflePlayed = mutableSetOf<Int>()
-
-    /** Spielt einen Online-Stream direkt (Webplayer, ohne lokale Datei). */
-    fun playOnlineStream(streamUrl: String, track: IndexedTrack, queue: List<IndexedTrack>, startIndex: Int) {
-        if (streamUrl.isBlank()) return
-        loadJob?.cancel()
-        val generation = ++loadGeneration
-        onlineStreamUrl = streamUrl
-        _state.update {
-            it.copy(queue = queue, queueIndex = startIndex, folderName = "online",
-                track = track, positionMs = 0, durationMs = track.durationMs)
-        }
-        loadJob = scope.launch {
-            val c = awaitController() ?: return@launch
-            if (generation != loadGeneration) return@launch
-            startPlayback(c, streamUrl)
-        }
-    }
 
     private fun loadCurrent() {
         val s = _state.value
         val track = s.queue.getOrNull(s.queueIndex) ?: return
         loadJob?.cancel()
         val generation = ++loadGeneration
-        _state.update { it.copy(track = track, positionMs = 0, durationMs = track.durationMs) }
+        _state.update {
+            it.copy(
+                track = track,
+                positionMs = 0,
+                durationMs = track.durationMs,
+                isBuffering = true,
+                isPlaying = false
+            )
+        }
         val folder = s.folderName ?: return
         loadJob = scope.launch {
-            // Online-Song: Stream-URL per yt-dlp holen (Webplayer)
-            val mediaUri: String? = if (folder == "online") {
-                val videoId = track.youtubeId ?: track.spotifyTrackId
-                try {
-                    com.example.playlistsync.download.YtDlpBridge
-                        .getStreamUrl("https://www.youtube.com/watch?v=$videoId").url.ifBlank { null }
-                } catch (e: Exception) {
-                    null
+            if (folder == "online") {
+                // Online: YouTube-Video-ID ggf. per Suche ermitteln und Stream-URL holen.
+                val resolved = withContext(Dispatchers.IO) {
+                    runCatching { RadioRecommender.resolveStreamUrl(track) }.getOrNull()
                 }
+                if (generation != loadGeneration) return@launch
+                val c = awaitController() ?: return@launch
+                if (generation != loadGeneration) return@launch
+                if (resolved == null) {
+                    c.stop()
+                    _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                    onOnlineStreamFailed?.invoke()
+                    return@launch
+                }
+                val updatedTrack = track.copy(youtubeId = resolved.videoId)
+                replaceQueueTrack(s.queueIndex, updatedTrack, generation)
+                _state.update { it.copy(track = updatedTrack, isBuffering = false) }
+                ListeningHistory.record(updatedTrack)
+                onOnlineTrackStarted?.invoke()
+                startPlayback(c, resolved.url)
             } else {
-                val uri: Uri? = withContext(Dispatchers.IO) {
+                val mediaUri: Uri? = withContext(Dispatchers.IO) {
+                    val filename = track.filename
+                    if (filename.isBlank()) return@withContext null
                     val root = StorageManager.getMusicFolder(appContext)
-                    root?.findFile(track.filename)?.uri
-                        ?: root?.findFile(folder)?.findFile(track.filename)?.uri
+                    // Gemeinsamer Musikordner; Legacy-Unterordner als Fallback.
+                    root?.findFile(filename)?.uri
+                        ?: root?.findFile(folder)?.findFile(filename)?.uri
                 }
-                uri?.toString()
+                if (generation != loadGeneration) return@launch
+                val c = awaitController() ?: return@launch
+                if (generation != loadGeneration) return@launch
+                if (mediaUri == null) {
+                    // Alten Ton stoppen, damit kein vorheriger Song weiterklingt.
+                    c.stop()
+                    _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                    onLocalTrackMissing?.invoke(track)
+                    return@launch
+                }
+                _state.update { it.copy(isBuffering = false) }
+                ListeningHistory.record(track)
+                startPlayback(c, mediaUri.toString())
             }
-            if (generation != loadGeneration) return@launch
-            val c = awaitController() ?: return@launch
-            if (generation != loadGeneration) return@launch
-            if (mediaUri == null) {
-                // Alten Ton stoppen, damit kein vorheriger Song weiterklingt.
-                c.stop()
-                _state.update { it.copy(isPlaying = false) }
-                if (folder == "online") onOnlineStreamFailed?.invoke()
-                return@launch
-            }
-            onlineStreamUrl = mediaUri.takeIf { folder == "online" }
-            startPlayback(c, mediaUri)
+        }
+    }
+
+    private fun replaceQueueTrack(index: Int, updated: IndexedTrack, generation: Int) {
+        if (generation != loadGeneration) return
+        _state.update { st ->
+            if (index !in st.queue.indices) return@update st
+            val queue = st.queue.toMutableList()
+            queue[index] = updated
+            st.copy(queue = queue, track = if (st.queueIndex == index) updated else st.track)
         }
     }
 
@@ -303,6 +346,7 @@ class PlaybackController(context: Context) {
         c.volume = if (fadeSeconds > 0) 0f else 1f
         c.prepare()
         c.play()
+        _state.update { it.copy(isBuffering = false) }
     }
 
     /** Wartet kurz, bis die MediaController-Verbindung steht (Service startet asynchron). */

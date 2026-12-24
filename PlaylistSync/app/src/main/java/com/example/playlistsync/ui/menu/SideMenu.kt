@@ -33,8 +33,8 @@ import androidx.compose.ui.unit.dp
 import com.example.playlistsync.ui.home.AppTab
 
 /**
- * Von links aufploppendes Menue, das einen Teil des Bildschirms belegt:
- * Einstellungen, Lizenz und Account.
+ * Von links aufploppendes Menue: getrennte Seiten fuer Profil und
+ * Einstellungen sowie Lizenz. Kein Konto/Login (private Freunde-App).
  */
 @Composable
 fun SideMenu(
@@ -72,17 +72,17 @@ fun SideMenu(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = onClose) {
-                                Icon(Icons.Filled.Close, contentDescription = "Schliessen")
+                                Icon(Icons.Filled.Close, contentDescription = "Schließen")
                             }
                         }
                         HorizontalDivider()
                         Spacer(Modifier.height(12.dp))
-                        MenuEntry(Icons.Filled.Settings, "Einstellungen") {
+                        MenuEntry(Icons.Filled.Person, "Profil") {
                             onNavigate(AppTab.PROFILE)
                             onClose()
                         }
-                        MenuEntry(Icons.Filled.Person, "Account") {
-                            onNavigate(AppTab.PROFILE)
+                        MenuEntry(Icons.Filled.Settings, "Einstellungen") {
+                            onNavigate(AppTab.SETTINGS)
                             onClose()
                         }
                         MenuEntry(Icons.Filled.Info, "Lizenz") {

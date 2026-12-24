@@ -1,5 +1,6 @@
 package com.example.playlistsync.spotify
 
+import com.example.playlistsync.model.PlaylistLinkParser
 import com.example.playlistsync.model.PlaylistRef
 import com.example.playlistsync.model.PlaylistSource
 import com.example.playlistsync.model.RemotePlaylist
@@ -54,7 +55,7 @@ object SpotifyRepository : PlaylistSource {
 
     fun extractPlaylistId(input: String): String? {
         val trimmed = input.trim()
-        playlistUrlRegex.find(trimmed)?.let { return it.groupValues[1] }
+        PlaylistLinkParser.parse(trimmed)?.takeIf { it.source == "spotify" }?.let { return it.playlistId }
         if (trimmed.matches(bareIdRegex)) return trimmed
         return null
     }

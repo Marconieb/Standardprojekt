@@ -3,48 +3,147 @@
   "instructions": [
     "AGENTS.md"
   ],
-  "model": "opencode/nemotron-3.5-lightning-free",
+  "model": "opencode/muse-ember-1.1-free",
   "agents": {
     "build": {
-      "model": "opencode/nemotron-3.5-lightning-free"
+      "model": "opencode/muse-ember-1.1-free"
     },
     "runner": {
-      "model": "opencode/nemotron-3.5-lightning-free"
+      "model": "opencode/deepseek-v4.1-flash-free"
     },
     "heavy": {
-      "model": "opencode/subq-savant-1.4-free"
+      "model": "opencode/muse-ember-1.1-free"
     },
     "general": {
       "model": "opencode/muse-ember-1.1-free"
     },
     "reviewer": {
-      "model": "opencode/deepseek-v4.1-flash-free"
+      "model": "opencode/nemotron-3.5-lightning-free"
+    },
+    "research": {
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "mode": "subagent",
+      "description": "Schnelle Recherche in Projektdateien und öffentlichen Quellen; liefert kompakte, belegte Ergebnisse an den Build-Agenten.",
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "websearch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "read",
+          "resource": "*.env",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*.env.example",
+          "effect": "allow"
+        }
+      ]
+    },
+    "skill-probe": {
+      "mode": "all",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "description": "Prüft die Auswahl passender Skills für eine Aufgabe ohne Änderungen.",
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ]
+    },
+    "summarizer": {
+      "mode": "subagent",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "description": "Fasst bereitgestellte längere Arbeitsstände und Prüfergebnisse knapp zusammen.",
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "plan": {
+      "model": "opencode/muse-ember-1.1-free"
     }
   },
   "commands": {
     "deps": {
       "description": "Alle Gradle-Koordinaten und AAR-Metadaten in einem Lauf prüfen",
       "agent": "runner",
-      "model": "opencode/nemotron-3.5-lightning-free",
+      "model": "opencode/deepseek-v4.1-flash-free",
       "template": "Führe `python tools/check_deps.py` aus und fasse Abweichungen zusammen."
     },
     "playlist": {
       "description": "Live-Test des Spotify-Embed-/spclient-Readers (auch >100 Tracks)",
       "agent": "runner",
-      "model": "opencode/nemotron-3.5-lightning-free",
+      "model": "opencode/deepseek-v4.1-flash-free",
       "template": "Führe `python tools/test_playlist.py $ARGUMENTS` aus (ohne Argument: Standard-Playlists) und berichte Ergebnis."
     },
     "verify": {
       "description": "Schnellprüfung ohne Android SDK: Dependencies, Playlist-Reader, FFmpeg-Codecs",
       "agent": "runner",
-      "model": "opencode/nemotron-3.5-lightning-free",
+      "model": "opencode/deepseek-v4.1-flash-free",
       "template": "Führe `python tools/check_deps.py`, `python tools/test_playlist.py` und `python tools/verify_ffmpeg.py` parallel aus und fasse nur Fehler zusammen."
     },
     "deep": {
       "description": "Schwere Analyse / größere Umsetzung mit dem langsameren, stärkeren Modell",
       "agent": "heavy",
-      "model": "opencode/subq-savant-1.4-free",
+      "model": "opencode/muse-ember-1.1-free",
       "template": "$ARGUMENTS"
     }
-  }
+  },
+  "permissions": [
+    {
+      "action": "skill",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ],
+  "plugins": [
+    "-model-fallback"
+  ]
 }

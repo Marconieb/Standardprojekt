@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -39,7 +40,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.playlistsync.model.AudioFormat
-import com.example.playlistsync.model.IndexedTrack
 import com.example.playlistsync.ui.home.PlaylistDetailState
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleSectionHeader
@@ -60,12 +60,13 @@ fun PlaylistDetailScreen(
     progressTotal: Int,
     currentSong: String?,
     statusLines: List<String>,
+    errorMessage: String? = null,
     playingTrackId: String?,
     isPlaying: Boolean,
     onBack: () -> Unit,
     onRetryTrack: (String) -> Unit,
     onSyncMissing: () -> Unit,
-    onPlayTrack: (IndexedTrack) -> Unit,
+    onPlayTrack: (Int) -> Unit,
     onDeletePlaylist: () -> Unit = {}
 ) {
     val localIds = detail.tracks.map { it.spotifyTrackId }.toSet()
@@ -111,7 +112,7 @@ fun PlaylistDetailScreen(
                 if (detail.tracks.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     FilledIconButton(
-                        onClick = { onPlayTrack(detail.tracks.first()) },
+                        onClick = { onPlayTrack(0) },
                         modifier = Modifier.size(56.dp)
                     ) {
                         Icon(
@@ -120,6 +121,23 @@ fun PlaylistDetailScreen(
                             modifier = Modifier.size(28.dp)
                         )
                     }
+                }
+            }
+        }
+
+        errorMessage?.let { message ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        message,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(14.dp)
+                    )
                 }
             }
         }
@@ -236,7 +254,11 @@ fun PlaylistDetailScreen(
 
         item { AppleSectionHeader("Lokale Songs (${detail.tracks.size})") }
 
-        items(detail.tracks, key = { it.spotifyTrackId }) { track ->
+        itemsIndexed(
+            items = detail.tracks,
+            // Playlists koennen doppelte Track-IDs enthalten; Index haelt Keys eindeutig.
+            key = { index, track -> "${index}_${track.spotifyTrackId}" }
+        ) { index, track ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -261,7 +283,7 @@ fun PlaylistDetailScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(onClick = { onPlayTrack(track) }) {
+                TextButton(onClick = { onPlayTrack(index) }) {
                     Text(
                         when (track.spotifyTrackId) {
                             playingTrackId -> if (isPlaying) "Pause" else "Play"

@@ -2,15 +2,37 @@
 Python-Bruecke fuer yt-dlp. Laeuft eingebettet im Android-Prozess via Chaquopy.
 Wird aus Kotlin heraus aufgerufen (siehe download/YtDlpBridge.kt).
 
-Zwei Funktionen:
+Funktionen:
 - search_candidates(query, limit): reine Metadaten-Suche auf YouTube, kein Download.
+- youtube_mix(video_id, limit): YouTube-Auto-Mix (aehnliche Titel) als Metadaten.
+- probe_url(url): Metadaten einer direkten Medien-URL (z. B. SoundCloud).
 - download_audio(video_url, output_dir, output_basename, progress_listener):
   laedt die beste verfuegbare Audiospur unkonvertiert herunter (Konvertierung
   nach MP3/WAV/FLAC passiert danach in Kotlin via FFmpegKit).
+- get_stream_url(video_url): direkte Audio-Stream-URL fuer den Webplayer.
 """
 import json
 
 import yt_dlp
+
+
+def _flat_entry(entry):
+    """Wandelt einen yt-dlp-extract_flat-Eintrag in eine stabile JSON-Struktur um."""
+    if not entry:
+        return None
+    video_id = entry.get("id")
+    if not video_id:
+        return None
+    duration = entry.get("duration")
+    return {
+        "video_id": video_id,
+        "title": entry.get("title") or "",
+        # Gson parst duration_sec in Kotlin als Int - ein Float (z. B. 199.5)
+        # wuerde dort eine JsonSyntaxException ausloesen.
+        "duration_sec": int(duration) if duration is not None else None,
+        "url": entry.get("webpage_url") or ("https://www.youtube.com/watch?v=" + video_id),
+        "channel": entry.get("channel") or entry.get("uploader") or entry.get("creator") or "",
+    }
 
 
 def search_candidates(query, limit=5):
@@ -24,8 +46,6 @@ def search_candidates(query, limit=5):
         "skip_download": True,
         # "in_playlist": nur die Suchseite auswerten statt jedes der N Videos
         # voll zu extrahieren (5x schneller, gerade auf langsamen Geraeten).
-        # Live geprueft: die Suchseite liefert id/title/duration trotzdem mit;
-        # fehlt duration bei einem Eintrag, matcht MatchScorer nur ueber den Titel.
         "extract_flat": "in_playlist",
     }
     results = []
@@ -34,19 +54,41 @@ def search_candidates(query, limit=5):
         info = ydl.extract_info(search_query, download=False)
         entries = info.get("entries") or []
         for entry in entries:
-            if not entry:
+            item = _flat_entry(entry)
+            if item:
+                results.append(item)
+    return json.dumps(results)
+
+
+def youtube_mix(video_id, limit=15):
+    """Liefert die YouTube-Auto-Mix-Playlist zu einem Video als Metadaten."""
+    if not video_id:
+        return json.dumps([])
+    url = "https://www.youtube.com/watch?v={}&list=RD{}".format(video_id, video_id)
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": "in_playlist",
+        "noplaylist": False,
+        "playlistend": int(limit) + 1,
+        "ignoreerrors": True,
+    }
+    results = []
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        for entry in (info or {}).get("entries") or []:
+            item = _flat_entry(entry)
+            if not item or item["video_id"] == video_id:
                 continue
-            video_id = entry.get("id")
-            if not video_id:
-                continue
-            results.append({
-                "video_id": video_id,
-                "title": entry.get("title") or "",
-                # Gson parst duration_sec in Kotlin als Int – ein Float (z. B. 199.5)
-                # von yt-dlp wuerde dort eine JsonSyntaxException ausloesen.
-                "duration_sec": int(entry["duration"]) if entry.get("duration") is not None else None,
-                "url": entry.get("webpage_url") or ("https://www.youtube.com/watch?v=" + video_id),
-            })
+            results.append(item)
+            if len(results) >= int(limit):
+                break
+    except Exception:
+        # Mix nicht verfuegbar (z. B. altersbeschraenkt) -> leere Liste; der
+        # Aufrufer faellt auf Deezer-Radio/Charts zurueck.
+        return json.dumps([])
     return json.dumps(results)
 
 

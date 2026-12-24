@@ -1,10 +1,5 @@
 package com.example.playlistsync.download
 
-import com.chaquo.python.PyObject
-import com.chaquo.python.Python
-import com.google.gson.Gson
-import com.google.gson.annotations.SerializedName
-import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -14,13 +9,14 @@ import kotlinx.coroutines.withContext
  */
 object YtDlpBridge {
 
-    private val gson = Gson()
+    private val gson = com.google.gson.Gson()
 
     private data class YtCandidateJson(
-        @SerializedName("video_id") val videoId: String,
-        val title: String,
-        @SerializedName("duration_sec") val durationSec: Int?,
-        val url: String
+        @com.google.gson.annotations.SerializedName("video_id") val videoId: String = "",
+        val title: String = "",
+        @com.google.gson.annotations.SerializedName("duration_sec") val durationSec: Int? = null,
+        val url: String = "",
+        val channel: String? = null
     )
 
     data class DownloadedAudio(
@@ -42,7 +38,8 @@ object YtDlpBridge {
         fun onProgress(status: String, downloadedBytes: Long, totalBytes: Long)
     }
 
-    private fun module(): PyObject = Python.getInstance().getModule("ytdlp_bridge")
+    private fun module(): com.chaquo.python.PyObject =
+        com.chaquo.python.Python.getInstance().getModule("ytdlp_bridge")
 
     /** Liest Metadaten einer direkten Medien-URL (z. B. SoundCloud-Link). */
     suspend fun probeUrl(url: String): ProbedMedia = withContext(Dispatchers.IO) {
@@ -53,16 +50,43 @@ object YtDlpBridge {
     suspend fun searchCandidates(query: String, limit: Int = 5): List<MatchScorer.Candidate> =
         withContext(Dispatchers.IO) {
             val json = module().callAttr("search_candidates", query, limit).toString()
-            val type = object : TypeToken<List<YtCandidateJson>>() {}.type
+            val type = object : com.google.gson.reflect.TypeToken<List<YtCandidateJson>>() {}.type
             val raw: List<YtCandidateJson> = gson.fromJson(json, type)
-            raw.map { MatchScorer.Candidate(it.videoId, it.title, it.durationSec, it.url) }
+            raw.orEmpty().mapNotNull { candidate ->
+                if (candidate.videoId.isBlank()) null
+                else MatchScorer.Candidate(
+                    videoId = candidate.videoId,
+                    title = candidate.title,
+                    durationSec = candidate.durationSec,
+                    url = candidate.url.ifBlank { "https://www.youtube.com/watch?v=${candidate.videoId}" },
+                    channel = candidate.channel?.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+
+    /** Liefert den YouTube-Auto-Mix zu einem Seed-Video (Metadaten, kein Download). */
+    suspend fun youtubeMix(videoId: String, limit: Int = 15): List<MatchScorer.Candidate> =
+        withContext(Dispatchers.IO) {
+            val json = module().callAttr("youtube_mix", videoId, limit).toString()
+            val type = object : com.google.gson.reflect.TypeToken<List<YtCandidateJson>>() {}.type
+            val raw: List<YtCandidateJson> = gson.fromJson(json, type)
+            raw.orEmpty().mapNotNull { candidate ->
+                if (candidate.videoId.isBlank()) null
+                else MatchScorer.Candidate(
+                    videoId = candidate.videoId,
+                    title = candidate.title,
+                    durationSec = candidate.durationSec,
+                    url = candidate.url.ifBlank { "https://www.youtube.com/watch?v=${candidate.videoId}" },
+                    channel = candidate.channel?.takeIf { it.isNotBlank() }
+                )
+            }
         }
 
     data class StreamInfo(
-        val url: String,
-        val title: String,
-        val artist: String,
-        val thumbnail: String
+        val url: String = "",
+        val title: String = "",
+        val artist: String = "",
+        val thumbnail: String = ""
     )
 
     /** Direkte Audio-Stream-URL fuer den Online-Webplayer (kein Download auf Platte). */

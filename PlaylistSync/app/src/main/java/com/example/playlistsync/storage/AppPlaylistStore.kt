@@ -3,8 +3,14 @@ package com.example.playlistsync.storage
 import android.content.Context
 import com.example.playlistsync.model.IndexedTrack
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonDeserializationContext
+import com.google.gson.JsonDeserializer
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.reflect.TypeToken
 import java.io.File
+import java.lang.reflect.Type
 
 /**
  * Speichert Playlists app-intern (filesDir/app_playlists.json) statt als
@@ -16,7 +22,49 @@ object AppPlaylistStore {
 
     private const val FILE_NAME = "app_playlists.json"
     private const val TEMP_NAME = "app_playlists.json.tmp"
-    private val gson = Gson()
+
+    /**
+     * Gson umgeht Kotlin-Defaults und kann in alten/defekten JSON-Dateien
+     * null-Werte in nicht-null Felder schreiben. Der Adapter normalisiert
+     * jeden Track beim Lesen, damit UI und Player nie an null-Feldern abstuerzen.
+     */
+    private class IndexedTrackAdapter : JsonDeserializer<IndexedTrack> {
+        override fun deserialize(json: JsonElement, typeOfT: Type, context: JsonDeserializationContext): IndexedTrack {
+            val obj = if (json.isJsonObject) json.asJsonObject else JsonObject()
+            val id = obj.stringOrNull("spotifyTrackId").orEmpty()
+            val title = obj.stringOrNull("title")?.trim()?.takeIf { it.isNotEmpty() } ?: "Unbekannter Titel"
+            val artist = obj.stringOrNull("artist")?.trim().orEmpty()
+            val duration = (obj.longOrNull("durationMs") ?: 0L).coerceAtLeast(0L)
+            val filename = obj.stringOrNull("filename")?.trim().orEmpty()
+            val youtubeId = obj.stringOrNull("youtubeId")?.takeIf { it.isNotBlank() }
+            val coverUrl = obj.stringOrNull("coverUrl")?.takeIf { it.isNotBlank() }
+            return IndexedTrack(
+                spotifyTrackId = id,
+                title = title,
+                artist = artist,
+                durationMs = duration,
+                filename = filename,
+                youtubeId = youtubeId,
+                coverUrl = coverUrl
+            )
+        }
+
+        private fun JsonObject.stringOrNull(key: String): String? {
+            val value = get(key) ?: return null
+            if (value.isJsonNull || !value.isJsonPrimitive) return null
+            return runCatching { value.asString }.getOrNull()
+        }
+
+        private fun JsonObject.longOrNull(key: String): Long? {
+            val value = get(key) ?: return null
+            if (value.isJsonNull || !value.isJsonPrimitive) return null
+            return runCatching { value.asLong }.getOrNull()
+        }
+    }
+
+    private val gson: Gson = GsonBuilder()
+        .registerTypeAdapter(IndexedTrack::class.java, IndexedTrackAdapter())
+        .create()
 
     // Nullable Felder: Gson umgeht Kotlin-Defaults bei fehlenden/alten Feldern.
     data class StoredPlaylist(
@@ -30,20 +78,27 @@ object AppPlaylistStore {
         val safeId: String get() = id.orEmpty()
         val safeName: String get() = name ?: safeId
         val safeSource: String get() = source ?: "spotify"
-        val safeTracks: MutableList<IndexedTrack> get() = tracks ?: mutableListOf()
+        val safeTracks: MutableList<IndexedTrack>
+            get() = tracks?.filterNotNull()?.toMutableList() ?: mutableListOf()
     }
 
     private fun file(context: Context) = File(context.filesDir, FILE_NAME)
     private fun tempFile(context: Context) = File(context.filesDir, TEMP_NAME)
 
+    /** Parst den JSON-Inhalt; oeffentlich fuer Unit-Tests der Alt-Datei-Kompatibilitaet. */
+    fun parseStored(json: String): List<StoredPlaylist> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val type = object : TypeToken<MutableList<StoredPlaylist>>() {}.type
+            val list: List<StoredPlaylist>? = gson.fromJson(json, type)
+            list.orEmpty().filterNotNull().filter { it.safeId.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
     fun load(context: Context): MutableList<StoredPlaylist> {
         val f = file(context)
         if (!f.exists()) return mutableListOf()
-        return runCatching {
-            val type = object : TypeToken<MutableList<StoredPlaylist>>() {}.type
-            gson.fromJson<MutableList<StoredPlaylist>>(f.readText(Charsets.UTF_8), type)
-                ?.filter { !it.safeId.isBlank() }?.toMutableList() ?: mutableListOf()
-        }.getOrDefault(mutableListOf())
+        return parseStored(runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")).toMutableList()
     }
 
     /** Atomares Schreiben ueber Temp-Datei + Rename, damit ein Abbruch den Index nicht zerstoert. */
@@ -76,20 +131,11 @@ object AppPlaylistStore {
 
     /** Alle bekannten Downloads (ueber alle Playlists hinweg), nach Dateiname. */
     fun allDownloadedFiles(context: Context): Set<String> =
-        load(context).flatMap { it.safeTracks }.map { it.filename }.toSet()
+        load(context).flatMap { it.safeTracks }.map { it.filename }.filter { it.isNotBlank() }.toSet()
 
     /** Prueft ob ein Titel/Interpret bereits in irgendeiner Playlist gespeichert ist. */
-    fun containsSong(context: Context, title: String, artist: String = ""): Boolean {
-        val t = title.trim().lowercase()
-        val a = artist.trim().lowercase()
-        return load(context).flatMap { it.safeTracks }.any { track ->
-            val titleMatch = track.title.trim().lowercase() == t ||
-                (t.length >= 6 && track.title.contains(t, ignoreCase = true))
-            val artistMatch = a.isBlank() ||
-                a == "youtube" || a == "online-vorschlag" ||
-                track.artist.trim().lowercase() == a ||
-                track.artist.contains(a, ignoreCase = true)
-            titleMatch && artistMatch
+    fun containsSong(context: Context, title: String, artist: String = ""): Boolean =
+        load(context).flatMap { it.safeTracks }.any { track ->
+            PlaylistTrackMatcher.matches(track, title, artist)
         }
-    }
 }

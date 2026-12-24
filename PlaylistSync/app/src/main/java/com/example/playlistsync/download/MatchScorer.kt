@@ -1,5 +1,7 @@
 package com.example.playlistsync.download
 
+import java.text.Normalizer
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -13,7 +15,9 @@ object MatchScorer {
         val title: String,
         val durationSec: Int?,
         val url: String,
-        var downloadable: Boolean = true
+        val downloadable: Boolean = true,
+        /** YouTube-Kanal/Uploader (hilft beim Erkennen von Interpret/Titel). */
+        val channel: String? = null
     )
 
     /** Liefert den besten Treffer oder null, wenn kein Kandidat den Mindest-Score erreicht. */
@@ -61,12 +65,15 @@ object MatchScorer {
         return titleScore
     }
 
-    private fun normalize(text: String): String =
-        text.lowercase()
+    private val combiningMarks = Regex("""\p{Mn}+""")
+
+    private fun normalize(text: String): String {
+        val decomposed = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return combiningMarks.replace(decomposed, "")
             .replace(Regex("""\(.*?\)|\[.*?]"""), " ")
-            .replace(Regex("[^a-z0-9äöüß ]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(Regex("""[^a-z0-9]+"""), " ")
             .trim()
+    }
 
     /** 1.0 = identisch, 0.0 = komplett verschieden (normierte Levenshtein-Aehnlichkeit). */
     private fun similarity(a: String, b: String): Double {

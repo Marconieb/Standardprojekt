@@ -1,0 +1,12 @@
+[
+  {"task":"Gestalte den Playlist-Bildschirm als übersichtliche, barrierearme Android-Oberfläche mit Lade- und Fehlerzuständen.","expectedAny":["interface-design","compose-component-design"]},
+  {"task":"Untersuche unnötige Neuberechnungen und Ruckler einer langen Liste in Jetpack Compose.","expectedAny":["jetpack-compose-performance"]},
+  {"task":"Finde die Ursache eines schwer reproduzierbaren Fehlers beim Wiederherstellen der lokalen Playlists und schlage eine überprüfbare Korrektur vor.","expectedAny":["matt-diagnosing-bugs","playlistsync-regression-check"]},
+  {"task":"Prüfe, wie wir eine Regression im manuellen Abgleich mit einem kleinen automatisierten Test absichern können.","expectedAny":["matt-tdd","playlistsync-regression-check"]},
+  {"task":"Die Android-App zeigt Inhalte hinter der Statusleiste und die Tastatur verdeckt Eingabefelder. Erarbeite einen Korrekturplan.","expectedAny":["edge-to-edge"]},
+  {"task":"Analysiere einen fehlgeschlagenen Gradle-Build und plane die nächsten Diagnose-Schritte.","expectedAny":["gradle-run","playlistsync-build-check"]},
+  {"task":"Untersuche, wem der Compose-Bildschirm seinen State übergeben sollte und wie einmalige Ereignisse behandelt werden.","expectedAny":["compose-state-and-effects"]},
+  {"task":"Beantworte eine Frage zu einer dokumentierten Projektentscheidung anhand der gepflegten Wissensübersicht und überprüfe die Originalquelle.","expectedAny":["llm-wiki"]},
+  {"task":"Plane eine größere neue Funktion mit unklaren Anforderungen und nachvollziehbaren Akzeptanzkriterien.","expectedAny":["gstack-spec","to-plan","gstack-plan-eng-review"]},
+  {"task":"Plane eine Änderung am Lesen öffentlicher Playlist-Metadaten für Listen mit mehr als hundert Einträgen.","expectedAny":["playlistsync-spotify-embed"]}
+]
