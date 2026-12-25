@@ -1,150 +1,410 @@
 package com.example.playlistsync.storage
 
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 
+/**
+ * Zugriff auf den Musikordner.
+ *
+ * Standard ist der feste oeffentliche Ordner `/storage/emulated/0/Music/PlaylistSync`
+ * (Schreiben ueber MediaStore, damit auf Android 10+ keine Speichervollmacht
+ * fuer den gesamten Speicher noetig ist). Ein bereits konfigurierter alter
+ * SAF-Ordner (`root_tree_uri` in `playlist_sync_prefs`) bleibt aktiv; in den
+ * Einstellungen kann jederzeit ein anderer SAF-Ordner gewaehlt oder auf den
+ * Standardordner zurueckgesetzt werden.
+ */
 object StorageManager {
 
     private const val PREFS_NAME = "playlist_sync_prefs"
     private const val KEY_ROOT_URI = "root_tree_uri"
+    private const val DEFAULT_DIR_NAME = "PlaylistSync"
 
-    fun persistTreeUri(context: Context, uri: Uri) {
-        // Alte Berechtigung freigeben, sonst erreichen wiederholte Ordnerwechsel
-        // das Provider-Limit für persistierte URI-Permissions.
-        getRootTreeUri(context)?.let { old ->
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun mediaRelativePrefix(): String =
+        "${Environment.DIRECTORY_MUSIC}/$DEFAULT_DIR_NAME/"
+
+    /** Standardordner `.../Music/PlaylistSync` (auf Geraeten mit Standard-Speicherpfad `/storage/emulated/0/...`). */
+    fun defaultMusicDir(): File =
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), DEFAULT_DIR_NAME)
+
+    fun defaultFolderPath(): String = defaultMusicDir().absolutePath
+
+    fun getCustomTreeUri(context: Context): Uri? =
+        prefs(context).getString(KEY_ROOT_URI, null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+    fun hasCustomFolder(context: Context): Boolean = getCustomTreeUri(context) != null
+
+    fun currentFolderDisplayPath(context: Context): String {
+        val uri = getCustomTreeUri(context) ?: return defaultFolderPath()
+        return runCatching {
+            val docId = DocumentsContract.getTreeDocumentId(uri)
+            val parts = docId.split(':', limit = 2)
+            val volume = parts[0]
+            val rel = parts.getOrNull(1).orEmpty().trim('/')
+            if (volume.equals("primary", ignoreCase = true)) {
+                if (rel.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$rel"
+            } else {
+                if (rel.isEmpty()) "/$volume" else "/$volume/$rel"
+            }
+        }.getOrElse { uri.toString() }
+    }
+
+    /** Merkt einen per Ordner-Picker gewaehlten Ordner dauerhaft (persistente SAF-Berechtigung). */
+    fun setCustomFolder(context: Context, uri: Uri): Result<Unit> = runCatching {
+        val resolver = context.applicationContext.contentResolver
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val old = getCustomTreeUri(context)
+        if (old != null && old != uri) {
+            runCatching { resolver.releasePersistableUriPermission(old, flags) }
+        }
+        resolver.takePersistableUriPermission(uri, flags)
+        prefs(context).edit().putString(KEY_ROOT_URI, uri.toString()).apply()
+    }
+
+    /** Setzt den Musikordner wieder auf den Standardordner zurueck. */
+    fun clearCustomFolder(context: Context) {
+        getCustomTreeUri(context)?.let { old ->
             runCatching {
-                context.contentResolver.releasePersistableUriPermission(
+                context.applicationContext.contentResolver.releasePersistableUriPermission(
                     old,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
         }
-        context.contentResolver.takePersistableUriPermission(
-            uri,
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        )
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putString(KEY_ROOT_URI, uri.toString()).apply()
+        prefs(context).edit().remove(KEY_ROOT_URI).apply()
     }
 
-    fun getRootTreeUri(context: Context): Uri? {
-        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_ROOT_URI, null) ?: return null
-        return Uri.parse(stored)
+    // --- Scannen ---------------------------------------------------------------
+
+    data class ScanOutcome(val files: List<ScannedAudio>, val error: String? = null)
+
+    /** Scannt den aktiven Musikordner rekursiv (inkl. Unterordner, alle unterstuetzten Formate). */
+    suspend fun scanAudioFiles(context: Context): ScanOutcome = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val custom = getCustomTreeUri(app)
+        if (custom != null) scanTree(app, custom) else scanDefault(app)
     }
 
-    fun getRootDocumentFile(context: Context): DocumentFile? {
-        val uri = getRootTreeUri(context) ?: return null
-        return DocumentFile.fromTreeUri(context, uri)
-    }
-
-    fun sanitizeFolderName(name: String): String =
-        name.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifEmpty { "Playlist" }
-
-    /**
-     * Einziger Musikordner der App: alle Songs liegen direkt hier, keine
-     * Unterordner pro Playlist. Die Playlist-Zuordnung erfolgt in der App
-     * ueber AppPlaylistStore.
-     *
-     * Ohne explizit gewaehlten SAF-Ordner wird automatisch ein eigener
-     * App-Musikordner angelegt - der Nutzer muss beim ersten Start nichts
-     * einrichten. In den Einstellungen kann ein anderer Ordner gewaehlt werden.
-     */
-    fun getMusicFolder(context: Context): DocumentFile? {
-        getRootDocumentFile(context)?.let { return it.takeIf { it.exists() && it.canWrite() } }
-        val base = context.getExternalFilesDir(null) ?: context.filesDir
-        val defaultDir = File(base, "PlaylistSync Musik")
-        return if (defaultDir.exists() || defaultDir.mkdirs()) DocumentFile.fromFile(defaultDir) else null
-    }
-
-    /** Pfad des Standardspeicherorts (fuer die Anzeige in den Einstellungen). */
-    fun defaultMusicFolderPath(context: Context): String {
-        val base = context.getExternalFilesDir(null) ?: context.filesDir
-        return File(base, "PlaylistSync Musik").absolutePath
-    }
-
-    /** Legacy: unveraendert fuer bestehende Index-Dateien. */
-    fun getOrCreatePlaylistFolder(context: Context, playlistName: String): DocumentFile? {
-        val root = getRootDocumentFile(context) ?: return null
-        val safeName = sanitizeFolderName(playlistName)
-        return root.findFile(safeName)?.takeIf { it.isDirectory }
-            ?: root.createDirectory(safeName)
-    }
-
-    /** Prueft ob im Musikordner bereits eine Audiodatei mit diesem Dateinamen liegt. */
-    fun songFileExists(context: Context, filename: String): Boolean =
-        getMusicFolder(context)?.findFile(filename)?.exists() == true
-
-    /**
-     * Schreibt zuerst eine neue Datei und loescht die alte erst nach erfolgreichem
-     * Schreiben - ein fehlgeschlagener SAF-Schreibzugriff zerstoert dann keine
-     * bereits vorhandene Audiodatei.
-     */
-    fun writeLocalFileInto(
-        context: Context,
-        folder: DocumentFile,
-        filename: String,
-        source: File,
-        mimeType: String = "application/octet-stream"
-    ) {
-        val old = folder.findFile(filename)
-        val tempName = "${filename}.writing"
-        folder.findFile(tempName)?.delete()
-        val target = folder.createFile(mimeType, tempName)
-            ?: error("Konnte Datei nicht anlegen: $filename")
-        val stream = context.contentResolver.openOutputStream(target.uri)
-            ?: run {
-                target.delete()
-                error("Konnte Ausgabestrom nicht oeffnen: $filename")
+    private fun scanTree(context: Context, treeUri: Uri): ScanOutcome {
+        val tree = runCatching { DocumentFile.fromTreeUri(context, treeUri) }.getOrNull()
+            ?: return ScanOutcome(emptyList(), "Gewählter Ordner ist nicht erreichbar.")
+        if (!tree.exists() || !tree.isDirectory) {
+            return ScanOutcome(emptyList(), "Gewählter Ordner wurde nicht gefunden (Berechtigung?).")
+        }
+        val out = mutableListOf<ScannedAudio>()
+        fun walk(dir: DocumentFile, prefix: String) {
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            for (child in children) {
+                val name = child.name ?: continue
+                if (name.startsWith(".")) continue
+                val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                if (child.isDirectory) {
+                    walk(child, rel)
+                } else if (child.isFile && LocalLibrary.isSupportedAudio(name)) {
+                    out.add(ScannedAudio(filename = rel, uri = child.uri.toString(), mimeType = child.type))
+                }
             }
-        stream.use { out: OutputStream ->
-            source.inputStream().use { input: InputStream -> input.copyTo(out) }
         }
-        old?.delete()
-        if (!target.renameTo(filename)) {
-            // Rename nicht unterstuetzt: onderen Namen uebernehmen und Temp entfernen
-            folder.findFile(filename)?.delete()
-            target.delete()
-            val fallback = folder.createFile(mimeType, filename)
-                ?: error("Konnte Datei nicht umbenennen: $filename")
-            val fallbackStream = context.contentResolver.openOutputStream(fallback.uri)
-                ?: error("Konnte Ausgabestrom nicht oeffnen: $filename")
-            fallbackStream.use { out -> source.inputStream().use { it.copyTo(out) } }
-        }
+        walk(tree, "")
+        return ScanOutcome(out.sortedBy { it.filename.lowercase() })
     }
 
-    fun deleteFileIfExists(folder: DocumentFile, filename: String) {
-        folder.findFile(filename)?.delete()
-    }
-
-    fun readTextFile(context: Context, folder: DocumentFile, filename: String): String? {
-        val file = folder.findFile(filename) ?: return null
-        return context.contentResolver.openInputStream(file.uri)?.use {
-            it.readBytes().toString(Charsets.UTF_8)
+    private fun scanDefault(context: Context): ScanOutcome {
+        val result = linkedMapOf<String, ScannedAudio>()
+        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val prefix = mediaRelativePrefix()
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.MIME_TYPE
+        )
+        // 1) MediaStore: von der App geschriebene (und indexierte) Dateien; funktioniert ohne Extra-Berechtigung.
+        runCatching {
+            context.contentResolver.query(
+                collection,
+                projection,
+                "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
+                arrayOf("$prefix%"),
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val relCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val display = cursor.getString(nameCol) ?: continue
+                    val relPath = cursor.getString(relCol) ?: continue
+                    if (!relPath.startsWith(prefix)) continue
+                    if (!LocalLibrary.isSupportedAudio(display)) continue
+                    val sub = relPath.removePrefix(prefix).trim('/')
+                    val relative = if (sub.isEmpty()) display else "$sub/$display"
+                    val uri = ContentUris.withAppendedId(collection, cursor.getLong(idCol)).toString()
+                    val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() }
+                    val artist = cursor.getString(artistCol)?.takeIf {
+                        it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true)
+                    }
+                    result[relative] = ScannedAudio(
+                        filename = relative,
+                        uri = uri,
+                        mimeType = cursor.getString(mimeCol),
+                        title = title,
+                        artist = artist,
+                        durationMs = cursor.getLong(durationCol).coerceAtLeast(0L)
+                    )
+                }
+            }
         }
+        // 2) Dateisystem zusaetzlich (z. B. Unterordner oder Formate, die MediaStore nicht listet).
+        val root = defaultMusicDir()
+        fun walk(dir: File, prefixPath: String) {
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            for (child in children) {
+                if (child.name.startsWith(".")) continue
+                val rel = if (prefixPath.isEmpty()) child.name else "$prefixPath/${child.name}"
+                if (child.isDirectory) {
+                    walk(child, rel)
+                } else if (child.isFile && LocalLibrary.isSupportedAudio(child.name)) {
+                    if (!result.containsKey(rel)) {
+                        result[rel] = ScannedAudio(
+                            filename = rel,
+                            uri = Uri.fromFile(child).toString(),
+                            mimeType = LocalLibrary.mimeTypeForExtension(child.name)
+                        )
+                    }
+                }
+            }
+        }
+        runCatching { if (root.exists() && root.isDirectory) walk(root, "") }
+        return ScanOutcome(result.values.sortedBy { it.filename.lowercase() })
     }
 
-    fun writeTextFile(
+    // --- Aufloesen / Schreiben / Loeschen ---------------------------------------
+
+    /** Liefert eine aktuell gueltige URI fuer eine relative Datei im aktiven Musikordner. */
+    suspend fun resolveAudioUri(context: Context, filename: String): String? = withContext(Dispatchers.IO) {
+        if (filename.isBlank()) return@withContext null
+        val app = context.applicationContext
+        val custom = getCustomTreeUri(app)
+        if (custom != null) resolveInTree(app, custom, filename) else resolveInDefault(app, filename)
+    }
+
+    private fun resolveInTree(context: Context, treeUri: Uri, filename: String): String? {
+        val tree = runCatching { DocumentFile.fromTreeUri(context, treeUri) }.getOrNull() ?: return null
+        var current: DocumentFile? = tree
+        for (part in filename.split('/')) {
+            if (part.isEmpty()) continue
+            current = current?.findFile(part) ?: return null
+        }
+        val file = current ?: return null
+        return if (file.isFile && file.exists()) file.uri.toString() else null
+    }
+
+    private fun resolveInDefault(context: Context, filename: String): String? {
+        val displayName = filename.substringAfterLast('/')
+        val subDir = filename.substringBeforeLast('/', "")
+        val relativePath = mediaRelativePrefix() + if (subDir.isEmpty()) "" else "$subDir/"
+        runCatching {
+            val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            context.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.Audio.Media._ID),
+                "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} = ?",
+                arrayOf(displayName, relativePath),
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    return ContentUris.withAppendedId(collection, cursor.getLong(0)).toString()
+                }
+            }
+        }
+        val file = File(defaultMusicDir(), filename)
+        return if (file.exists() && file.isFile) Uri.fromFile(file).toString() else null
+    }
+
+    /**
+     * Schreibt eine fertige Audiodatei in den aktiven Musikordner.
+     * @return der tatsaechliche relative Dateiname im Musikordner.
+     */
+    suspend fun writeAudioFile(
         context: Context,
-        folder: DocumentFile,
         filename: String,
-        content: String,
-        mimeType: String = "application/json"
-    ) {
-        folder.findFile(filename)?.delete()
-        val target = folder.createFile(mimeType, filename) ?: error("Konnte Datei nicht anlegen: $filename")
-        context.contentResolver.openOutputStream(target.uri)?.use { out ->
-            out.write(content.toByteArray(Charsets.UTF_8))
+        sourceFile: File,
+        mimeType: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val app = context.applicationContext
+            val custom = getCustomTreeUri(app)
+            if (custom != null) writeToTree(app, custom, filename, sourceFile, mimeType)
+            else writeToDefault(app, filename, sourceFile, mimeType)
         }
     }
 
-    fun listPlaylistFolders(context: Context): List<DocumentFile> {
-        val root = getRootDocumentFile(context) ?: return emptyList()
-        return root.listFiles().filter { it.isDirectory }
+    private fun writeToTree(
+        context: Context,
+        treeUri: Uri,
+        filename: String,
+        sourceFile: File,
+        mimeType: String
+    ): String {
+        val root = runCatching { DocumentFile.fromTreeUri(context, treeUri) }.getOrNull()
+            ?: error("Gewählter Ordner ist nicht erreichbar.")
+        if (!root.exists() || !root.isDirectory) error("Gewählter Ordner wurde nicht gefunden.")
+        if (!root.canWrite()) error("Gewählter Ordner ist nicht beschreibbar.")
+        val simpleName = filename.substringAfterLast('/')
+        root.findFile(simpleName)?.takeIf { it.isFile }?.delete()
+        val target = root.createFile(mimeType, simpleName)
+            ?: error("Konnte Datei nicht anlegen: $simpleName")
+        if (target.name != simpleName) {
+            val actual = target.name
+            runCatching { target.delete() }
+            error("Dateiname konnte nicht übernommen werden ($actual).")
+        }
+        try {
+            val out = context.contentResolver.openOutputStream(target.uri)
+                ?: error("Konnte Ausgabestrom nicht öffnen: $simpleName")
+            out.use { o -> sourceFile.inputStream().use { input -> input.copyTo(o) } }
+        } catch (e: Exception) {
+            runCatching { target.delete() }
+            throw e
+        }
+        return simpleName
     }
+
+    private fun writeToDefault(
+        context: Context,
+        filename: String,
+        sourceFile: File,
+        mimeType: String
+    ): String {
+        val displayName = filename.substringAfterLast('/')
+        val subDir = filename.substringBeforeLast('/', "")
+        val relativePath = mediaRelativePrefix() + if (subDir.isEmpty()) "" else "$subDir/"
+        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val resolver = context.applicationContext.contentResolver
+
+        // Gleichnamige Datei im Zielordner entfernen, damit MediaStore nicht umbenennt.
+        deleteByName(resolver, collection, relativePath, displayName)
+
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+            put(MediaStore.Audio.Media.RELATIVE_PATH, relativePath)
+            put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values)
+            ?: error("Konnte Datei nicht anlegen: $displayName")
+        try {
+            val out = resolver.openOutputStream(uri)
+                ?: error("Konnte Ausgabestrom nicht öffnen: $displayName")
+            out.use { o -> sourceFile.inputStream().use { input -> input.copyTo(o) } }
+            val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+            runCatching { resolver.update(uri, done, null, null) }
+            val actual = queryDisplayName(resolver, uri) ?: displayName
+            if (actual != displayName) {
+                runCatching { resolver.delete(uri, null, null) }
+                error("Dateiname konnte nicht übernommen werden ($actual).")
+            }
+            return displayName
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
+        }
+    }
+
+    private fun deleteByName(
+        resolver: android.content.ContentResolver,
+        collection: Uri,
+        relativePath: String,
+        displayName: String
+    ) {
+        runCatching {
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.Audio.Media._ID),
+                "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} = ?",
+                arrayOf(displayName, relativePath),
+                null
+            )?.use { cursor ->
+                val ids = mutableListOf<Long>()
+                while (cursor.moveToNext()) ids.add(cursor.getLong(0))
+                for (id in ids) {
+                    runCatching { resolver.delete(ContentUris.withAppendedId(collection, id), null, null) }
+                }
+            }
+        }
+    }
+
+    private fun queryDisplayName(resolver: android.content.ContentResolver, uri: Uri): String? =
+        runCatching {
+            resolver.query(uri, arrayOf(MediaStore.Audio.Media.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+
+    /** Loescht eine Datei aus dem aktiven Musikordner (nur genutzt fuer Aufraeumen; Playlists bleiben). */
+    suspend fun deleteAudioFile(context: Context, filename: String): Boolean = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val custom = getCustomTreeUri(app)
+        if (custom != null) {
+            val tree = runCatching { DocumentFile.fromTreeUri(app, custom) }.getOrNull() ?: return@withContext false
+            var cur: DocumentFile? = tree
+            for (part in filename.split('/')) {
+                if (part.isEmpty()) continue
+                cur = cur?.findFile(part) ?: return@withContext false
+            }
+            return@withContext runCatching { cur?.delete() == true }.getOrDefault(false)
+        }
+        val displayName = filename.substringAfterLast('/')
+        val subDir = filename.substringBeforeLast('/', "")
+        val relativePath = mediaRelativePrefix() + if (subDir.isEmpty()) "" else "$subDir/"
+        runCatching {
+            val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val resolver = app.contentResolver
+            val ids = mutableListOf<Long>()
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.Audio.Media._ID),
+                "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} = ?",
+                arrayOf(displayName, relativePath),
+                null
+            )?.use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
+            var deleted = false
+            for (id in ids) {
+                val rows = resolver.delete(ContentUris.withAppendedId(collection, id), null, null)
+                if (rows > 0) deleted = true
+            }
+            if (!deleted) {
+                val file = File(defaultMusicDir(), filename)
+                if (file.exists()) deleted = file.delete()
+            }
+            deleted
+        }.getOrDefault(false)
+    }
+
+    // --- Kompatibilitaets-Helfer (werden von neuen Aufrufern nicht mehr benoetigt) ---
+
+    /** Bereinigt einen Dateinamen (historischer Name, weiterhin von Aufrufern verwendet). */
+    fun sanitizeFolderName(name: String): String = LocalLibrary.sanitizeBaseName(name)
 }

@@ -9,37 +9,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.playlistsync.download.MatchScorer
+import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.model.PlaylistLinkParser
-import com.example.playlistsync.model.RemotePlaylistSummary
 import com.example.playlistsync.model.TrackMetadata
 import com.example.playlistsync.ui.home.HomeUiState
 import com.example.playlistsync.ui.theme.AppleButton
@@ -47,26 +50,22 @@ import com.example.playlistsync.ui.theme.AppleSectionHeader
 import com.example.playlistsync.ui.theme.CoverThumb
 
 /**
- * Online-Suche (Spotify-Stil): Songs, Playlists und Bands finden.
- * Ein eingefuegter Spotify-/Deezer-Playlist-Link wird direkt erkannt,
- * heruntergeladen und anschliessend geoeffnet.
+ * Suche nach einzelnen Songs (Download in den Musikordner) sowie Import
+ * oeffentlicher Playlists per eingefuegtem Spotify-/Deezer-Link.
+ * Keine Playlist-/Band-Suche, keine Online-Wiedergabe, keine Vorschlaege.
  */
 @Composable
 fun SearchScreen(
     state: HomeUiState,
     onQueryChanged: (String) -> Unit,
     onSearchClicked: () -> Unit,
-    onFilterSelected: (Int) -> Unit,
     onHistoryClicked: (String) -> Unit,
-    onDownloadCandidate: (MatchScorer.Candidate) -> Unit,
-    onPlayOnline: (MatchScorer.Candidate) -> Unit,
-    onOpenPlaylist: (String) -> Unit = {},
-    onArtistClicked: (String) -> Unit = {},
-    onPlaylistSummaryClicked: (RemotePlaylistSummary) -> Unit = {},
-    onCancelSync: () -> Unit = {}
+    onDownloadCandidate: (MatchScorer.Candidate, String?, String?) -> Unit,
+    onCancelSync: () -> Unit,
+    onDismissError: () -> Unit
 ) {
-    val filters = listOf("Alle", "Songs", "Playlists", "Bands")
     val playlistLink = PlaylistLinkParser.parse(state.songQuery)
+    var pendingCandidate by remember { mutableStateOf<MatchScorer.Candidate?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
@@ -75,19 +74,24 @@ fun SearchScreen(
         item { Spacer(Modifier.height(8.dp)) }
         item {
             Text("Suche", style = MaterialTheme.typography.displaySmall)
+            Text(
+                "Einzelne Songs finden und herunterladen – oder Playlist-Link einfügen.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         item {
             OutlinedTextField(
                 value = state.songQuery,
                 onValueChange = onQueryChanged,
-                label = { Text("Songs, Bands, Playlists oder Link") },
+                label = { Text("Song oder Playlist-Link") },
                 supportingText = {
                     Text(
                         if (playlistLink != null)
                             "Playlist-Link erkannt (${playlistLink.source.replaceFirstChar { it.uppercase() }}) – " +
-                                "wird heruntergeladen und geöffnet."
+                                "wird als Playlist importiert und heruntergeladen."
                         else
-                            "Spotify-/Deezer-Playlist-Link einfügen, um sie direkt zu laden."
+                            "Songs werden einzeln gesucht. Playlists nur per Spotify-/Deezer-Link importieren."
                     )
                 },
                 singleLine = true,
@@ -96,7 +100,7 @@ fun SearchScreen(
                 trailingIcon = {
                     if (state.songQuery.isNotEmpty()) {
                         IconButton(onClick = { onQueryChanged("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Leeren")
+                            Icon(Icons.Filled.Close, contentDescription = "Eingabe leeren")
                         }
                     }
                 },
@@ -117,7 +121,7 @@ fun SearchScreen(
             )
         }
 
-        // Laufender Playlist-Download (aus Link oder Suchtreffer)
+        // Laufender Playlist-Import oder Song-Download
         if (state.isBusy) {
             item {
                 Card(
@@ -127,9 +131,11 @@ fun SearchScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.width(18.dp).height(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "Playlist wird geladen",
+                                    "Download läuft",
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
@@ -161,29 +167,57 @@ fun SearchScreen(
             }
         }
 
-        // Filterleiste: wonach gesucht wird
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                filters.forEachIndexed { index, label ->
-                    FilterChip(
-                        selected = state.searchFilter == index,
-                        onClick = { onFilterSelected(index) },
-                        label = { Text(label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        state.errorMessage?.let { message ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            message,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
                         )
-                    )
+                        IconButton(onClick = onDismissError) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Hinweis schließen",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Suchverlauf (nur wenn noch keine Treffer)
-        if (state.searchResults.isEmpty() && state.searchPlaylists.isEmpty() &&
-            state.searchArtists.isEmpty() && state.searchHistory.isNotEmpty()
+        state.searchMessage?.let { message ->
+            item {
+                Text(
+                    message,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        if (state.isSearching) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.Center
+                ) { CircularProgressIndicator() }
+            }
+        }
+
+        if (!state.isBusy && state.searchResults.isEmpty() &&
+            state.searchHistory.isNotEmpty() && !state.isSearching
         ) {
             item { AppleSectionHeader("Zuletzt gesucht") }
             items(state.searchHistory, key = { "hist_$it" }) { entry ->
@@ -200,104 +234,18 @@ fun SearchScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.width(12.dp))
-                    Text(entry, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        entry,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        if (state.isSearching) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.Center
-                ) { CircularProgressIndicator() }
-            }
-        }
-
-        // Playlist-Suchtreffer
-        if ((state.searchFilter == 0 || state.searchFilter == 2) && state.searchPlaylists.isNotEmpty()) {
-            item { AppleSectionHeader("Playlists") }
-            items(state.searchPlaylists, key = { "pl_${it.source}_${it.id}" }) { playlist ->
-                val local = state.localPlaylists.any { it.folderName == playlist.id }
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { onPlaylistSummaryClicked(playlist) }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverThumb(playlist.coverUrl, size = 48.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                playlist.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val detail = buildList {
-                                playlist.creator?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                if (playlist.trackCount > 0) add("${playlist.trackCount} Songs")
-                                add(playlist.source.replaceFirstChar { it.uppercase() })
-                            }.joinToString(" · ")
-                            Text(
-                                detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        TextButton(
-                            onClick = { onPlaylistSummaryClicked(playlist) },
-                            enabled = !state.isBusy
-                        ) { Text(if (local) "Öffnen" else "Laden") }
-                    }
-                }
-            }
-        }
-
-        // Filter "Playlists": lokale Playlists als Karten
-        if (state.searchFilter == 2 && state.localPlaylists.isNotEmpty()) {
-            item { AppleSectionHeader("Deine Playlists") }
-            items(state.localPlaylists, key = { "local_${it.folderName}" }) { playlist ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenPlaylist(playlist.folderName) }
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CoverThumb(playlist.coverUrl, size = 48.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(playlist.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${playlist.trackCount} Songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Filter "Bands": aus Treffern extrahierte Interpreten
-        if ((state.searchFilter == 0 || state.searchFilter == 3) && state.searchArtists.isNotEmpty()) {
-            item { AppleSectionHeader("Bands & Interpreten") }
-            items(state.searchArtists, key = { "artist_$it" }) { artist ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onArtistClicked(artist) }.padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Text(artist, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-
-        // Song-Treffer (Online hoeren + Download)
-        if ((state.searchFilter == 0 || state.searchFilter == 1) && state.searchResults.isNotEmpty()) {
-            item { AppleSectionHeader("Songs") }
+        if (state.searchResults.isNotEmpty()) {
+            item { AppleSectionHeader("Songs", "${state.searchResults.size} Treffer – zum Speichern herunterladen") }
             items(state.searchResults, key = { "yt_${it.videoId}" }) { candidate ->
                 val parsed = TrackMetadata.parse(candidate.title, candidate.channel)
                 Card(
@@ -324,7 +272,7 @@ fun SearchScreen(
                             val meta = buildList {
                                 parsed.artist.takeIf { it.isNotBlank() }?.let { add(it) }
                                 candidate.durationSec?.let { add("${it / 60}:${"%02d".format(it % 60)}") }
-                            }.joinToString(" · ").ifBlank { "Online" }
+                            }.joinToString(" · ").ifBlank { "Song" }
                             Text(
                                 meta,
                                 style = MaterialTheme.typography.bodySmall,
@@ -333,35 +281,129 @@ fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = { onPlayOnline(candidate) }) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = "Hören",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
                         IconButton(
-                            onClick = { onDownloadCandidate(candidate) },
+                            onClick = { pendingCandidate = candidate },
                             enabled = !state.isBusy
                         ) {
-                            Icon(Icons.Filled.Download, contentDescription = "Herunterladen")
+                            Icon(Icons.Filled.Download, contentDescription = "Song herunterladen")
                         }
                     }
                 }
             }
         }
 
-        state.errorMessage?.let { message ->
-            item {
-                Text(
-                    message,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    pendingCandidate?.let { candidate ->
+        DownloadTargetDialog(
+            candidate = candidate,
+            playlists = state.playlists,
+            onDismiss = { pendingCandidate = null },
+            onConfirm = { targetPlaylistId, newPlaylistName ->
+                pendingCandidate = null
+                onDownloadCandidate(candidate, targetPlaylistId, newPlaylistName)
+            }
+        )
+    }
+}
+
+/**
+ * Zielauswahl fuer einen einzelnen Song: bestehende Playlist, neue Playlist
+ * oder keine Playlist (nur im Musikordner speichern).
+ */
+@Composable
+private fun DownloadTargetDialog(
+    candidate: MatchScorer.Candidate,
+    playlists: List<Playlist>,
+    onDismiss: () -> Unit,
+    onConfirm: (targetPlaylistId: String?, newPlaylistName: String?) -> Unit
+) {
+    var selected by remember(candidate.videoId) { mutableStateOf("none") }
+    var newName by remember(candidate.videoId) { mutableStateOf("") }
+    val parsed = TrackMetadata.parse(candidate.title, candidate.channel)
+    val confirmEnabled = selected != "new" || newName.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Download-Ziel") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Text(
+                    listOf(parsed.title.ifBlank { candidate.title }, parsed.artist)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" – "),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Der Song wird immer im Musikordner gespeichert.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                TargetOption(
+                    label = "Keine Playlist (nur Musikordner)",
+                    selected = selected == "none",
+                    onSelect = { selected = "none" }
+                )
+                playlists.forEach { playlist ->
+                    TargetOption(
+                        label = "Playlist: ${playlist.name}",
+                        selected = selected == playlist.id,
+                        onSelect = { selected = playlist.id }
+                    )
+                }
+                TargetOption(
+                    label = "Neue Playlist",
+                    selected = selected == "new",
+                    onSelect = { selected = "new" }
+                )
+                if (selected == "new") {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Name der neuen Playlist") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    when (selected) {
+                        "none" -> onConfirm(null, null)
+                        "new" -> onConfirm(null, newName.trim())
+                        else -> onConfirm(selected, null)
+                    }
+                },
+                enabled = confirmEnabled
+            ) { Text("Herunterladen") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+        }
+    )
+}
+
+@Composable
+private fun TargetOption(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect).padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

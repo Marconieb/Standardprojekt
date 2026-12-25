@@ -1,0 +1,139 @@
+# Skill-Verbesserungen (Log)
+
+Jede Skill-/Modell-Aenderung mit Datum, Ausloeser, Aenderung und Evidenz.
+Neuste Eintraege oben. Pflege ueber Skill `skill-improver` / `/skill-retro`.
+
+## Ideen-Backlog (autonome Umsetzung)
+
+Pro Durchlauf hoechstens eine Idee: klein, reversibel, evidenzbasiert,
+verifiziert + geloggt. Rueckfrage nur bei Produkt/Scope, destruktiv,
+Ausgaben/Quote oder Commit/Release. Erledigtes abhaken/datieren.
+
+- [ ] Live-Baseline (Routing `--live` + Benchmark `/models`) wiederholen,
+  sobald Free-Quote frei ist (Retry war fuer 25.12. ~18:45 faellig).
+- [ ] Fallback-Kettenreihenfolge mit Benchmark-Daten pruefen (aktuell
+  Lightning zuerst - fuer `build` faellt die Kette auf das schwächste Modell).
+- [ ] Code-Graph: `--stale-files` (welche Quellen sind neuer als der Graph)
+  und AndroidManifest-Einstiegspunkte als Knoten.
+- [ ] Prozess-Playbooks (delegation/orchestrate/pstack-*/sharpen u. a.) erst
+  mit Live-Nutzungsdaten streichen oder behalten - Entscheidung evidieren.
+- [ ] `docs/decisions.md` (lang gewachsen) in Wiki-Seiten ueberfuehren
+  (Skill `llm-wiki`), `docs/wiki/index.md` pflegen.
+- [ ] Gradle-Beschleunigung pruefen: `gradle.properties` (parallel, caching,
+  Daemon) gegen `android-dev-lessons`/Build-Zeiten abgleichen.
+
+## 2026-12-25 - Fertig heisst veroeffentlicht (Auto-Commit/Push/Release)
+
+- Ausloeser: Nutzerwunsch "mache dass immer wenn du meinst dass du fertig
+  bist die App automatisch auf meinem GitHub landet" + "mache das".
+- Aenderung: AGENTS.md (Abschnitt Dokumentation und Ergebnis) um Bullet
+  "Fertig heisst veroeffentlicht" ergaenzt: gruenes Gate -> nur die im
+  Lauf geaenderten eigenen Dateien committen + pushen; bei App-Code,
+  Ressourcen oder Gradle zusaetzlich APK-Release (Version erhoehen,
+  Debug/Release bauen, Release-APK im Emulator pruefen, per
+  `gh release upload --clobber` ersetzen, Release-Titel/Notizen pflegen),
+  bei reinen Doku-/Werkzeug-Aenderungen nur Commit+Push. Schutz:
+  `git status` vor Start und vor Commit, fremde uncommittete Aenderungen
+  nie mitnehmen, keine Secrets/Logs/Testartefakte, bei Blockade nur
+  berichten statt zu pushen.
+- Automation: Tages-Prompt vom Verbot "keine Commits/Pushes/Releases"
+  befreit und um Publish-Ablauf + Schutzregeln ersetzt; Wochen-Retro um
+  dieselbe Regel ohne APK-Release ergaenzt. Da `automation.update` nur
+  aus der Besitz-Session erlaubt ist (Fehler "Update this automation
+  from its owning session..."), erfolgte die Umstellung per
+  `session.prompt` an die Besitz-Session (delivered=true). Verifiziert
+  per `automation.list`: beide Automationen active, nextDueAt
+  unveraendert (taeglich 26.12. 09:30, woeechentlich 28.12. 10:00),
+  runCount 0, Publish-Regel enthalten, altes Verbot entfernt.
+- Evidenz: gate `python tools/quality_check.py --mode quick` Exit 0
+  (Wiki, 21 Routing-Faelle, 38 Skills, git diff --check, 5 Node-Tests,
+  11 Python-Tests OK). Working Tree hat aktuell 45 fremde dirty Dateien
+  (u. a. v1.6.0-Stand) - daher kein Sweep-Commit/Push in dieser Session;
+  die Automation meldet unter der neuen Regel statt blind zu pushen, bis
+  der Stand sauber uebernommen ist.
+
+## 2026-12-25 - Eigeninitiative verankert (Autonomie)
+
+- Ausloeser: Nutzerwunsch "verbessere, dass du selbststaendiger eigene
+  Ideen ueberlegst und umsetzt" (bisher musste jede Runde angestossen werden).
+- Aenderung: AGENTS.md Schritt 7 (Eigeninitiative nach jeder Aufgabe:
+  kleine reversible Verbesserung umsetzen + verifizieren + loggen statt
+  nur vorzuschlagen; Rueckfrage nur bei Wesentlichem). Skill
+  `skill-improver` um Sektion "Autonomie & Ideen" erweitert. Ideen-Backlog
+  oben in dieser Datei (6 konkrete Punkte). Command `/idee` fuer manuellen
+  autonomen Durchlauf. Automation "Taegliche autonome Verbesserung"
+  (taeglich 09:30 Europe/Berlin, Subagent `heavy`, erster Lauf 26.12.2026)
+  mit Leitplanken: eine Idee pro Lauf, keine Produkt-/Scope-Entscheidungen,
+  keine Commits/Releases, max. ein Diagnose-Lauf auf Quote, fremde
+  uncommittete Aenderungen nicht anfassen, immer loggen.
+
+## 2026-12-25 - Weitere Verbesserungen (Routing-Abdeckung, Tests, Parallel-Regel)
+
+- Ausloeser: Nutzerwunsch "weiteres bitte" nach der Verbesserungsrunde.
+- Baseline-Retry: Live-Routing erneut fehlgeschlagen; Einzelprobe zeigt die
+  Ursache exakt: `provider.free-limit` (Retry erst nach ~66 min). Schritt 1
+  bleibt bis zur neune Quote blockiert; Montags-Retro versucht es erneut.
+- Routing-Abdeckung: 9 neue Faelle fuer bisher ungetestete Skills
+  (`anr-audit-and-fix`, `app-security-review`, `agent-browser-workflow`,
+  `agent-desktop-workflow`, `compose-animations`, `kotlin-concurrency-and-flow`,
+  `kotlin-api-design`, `android-dev-lessons`, `fast-workflow`); gesamt 21.
+  Prozess-Playbooks (delegation/orchestrate/pstack-*/sharpen u. a.) bleiben
+  ohne Fall, bis Live-Daten vorliegen.
+- Tests: `tools/tests/test_check_skills.py` (4 Tests: gueltig, fehlende/kurze
+  Beschreibung, Duplikat) - `check_skills.py` ist jetzt selbst abgesichert.
+- AGENTS.md: Parallel-Sessions-Regel (ein Checkout = eine Session, sonst
+  Worktrees; Stand/Frische vor Abfragen pruefen). Evidenz: heutige
+  Zeitstempel-Verwirrung durch parallele App-Session im selben Checkout.
+
+## 2026-12-25 - Verbesserungsrunde (Schritte 1-6)
+
+- Ausloeser: Nutzerwunsch "mache das alles schritt fuer schritt" zu den
+  fuenf Vorschlaegen.
+- Schritt 2 (Tests): `tools/tests/test_code_graph.py` (5 Tests: Deklarationen,
+  Composables, keine Member-Pollution, Referenzen/Impact, Rauschfilter,
+  Call-Kanten) und `tools/tests/code-graph-autorebuild.test.mjs` (2 Tests);
+  Node-Test laeuft jetzt mit beiden Plugin-Tests im Quality-Gate.
+- Schritt 3 (Skill-Audit): 38 Beschreibungen geprueft; Grenzen geschaerft bei
+  `fast-workflow`, `autonomous-developer`, `android-dev-lessons` (Anti-Trigger).
+  Keine Loeschung der Prozess-Skills ohne Nutzungsdaten - erst Live-Baseline.
+- Schritt 6 (Git-Hygiene): `tools/code-graph.json` + `docs/code-graph.md`
+  in `.gitignore` (generiert; Plugin/Abfrage baut bei Bedarf neu).
+- Schritt 5 (Call-Kanten): `callEdges` im Graphen, heuristisch nur fuer
+  Funktionen (Token im Deklarationsblock, max. 25 je Symbol), in Abfrage
+  als "Ruft vermutlich auf" ausgegeben; per Test abgesichert.
+- Schritt 4 (Automatismus): Automation "Woecchentlicher Skill-Retro"
+  (Mo 10:00 Europe/Berlin, Subagent `heavy`, naechster Lauf 28.12.2026).
+- Schritt 1 (Baseline): BLOCKIERT. `test_skill_routing.py --live` am
+  25.12. 17:37 technisch fehlgeschlagen (Fall 1/12 Exit 1, keine Auswahl,
+  Artefakt `skill-routing-20261225-173718.json`) - gleiches Muster wie am
+  24.12. (Free-Limit laut Fallback-Log). Benchmark (`/models`) daher nicht
+  gefahren. Retry durch woecchentlichen Retro, sobald Quote frei ist.
+
+## 2026-12-25 - Code-Graph-Skill + Auto-Rebuild (Initial)
+
+- Ausloeser: Nutzerwunsch "Code-Graph holen, Skills schneller machen".
+- Aenderung: Neuer Skill `code-graph`, Graph-Tool `tools/code_graph.py`,
+  Plugin `.opencode/plugins/code-graph-autorebuild.js`, `/graph`-Command,
+  Routing-Fall ergaenzt.
+- Evidenz: `test_skill_routing.py` 11 Faelle gueltig; Plugin-Livetest per
+  Hook-Log + `generatedAt` in `tools/code-graph.json` (Rebuild nach Edit).
+  Lektion: Plugin-`console.log` landet nicht im Server-Log - Status ueber
+  generierte Dateien pruefen, nicht ueber Konsolenausgabe.
+
+## 2026-12-25 - Selbstverbesserung + Modell-Tiers
+
+- Ausloeser: Nutzerwunsch "selbststaendige Verbesserung der Skills,
+  bessere Modellauswahl".
+- Aenderung: Skill `skill-improver`, Pruefskript `tools/check_skills.py`
+  im Quality-Gate (quick), dieses Log, `/skill-retro`-Command.
+  Modell-Tiers in `.opencode/opencode.json`: `general` und neu `explore`
+  auf `deepseek-v4.1-flash-free` (Tempo/Breite + Quota-Diversifizierung);
+  Qualitaet bleibt `build`/`heavy`/`plan` auf `muse-ember-1.1-free`,
+  Sofortantwort `reviewer`/`jarvis` auf `nemotron-3.5-lightning-free`.
+  Toter Eintrag `subq-savant-1.4-free` aus globaler Fallback-Kette entfernt.
+- Evidenz: Modelle-Liste (9 aktive Chat-Modelle, alle free; subq-savant
+  nicht angeboten); Fallback-Log 2026-12-25: alle Modelle gleichzeitig
+  `provider.free-limit`, Kette markiert subq-savant als unavailable -
+  Diversifizierung auf mehrere Quote-Pools ist der Hebel. Live-Routing-
+  Artefakte vom 24.12. zeigen Quote-Ausfaelle (0 Treffer wegen Limit),
+  daher Live-Messung nur sparsam.

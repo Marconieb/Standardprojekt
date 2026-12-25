@@ -1,19 +1,21 @@
 package com.example.playlistsync.player
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.example.playlistsync.model.IndexedTrack
+import com.example.playlistsync.model.Track
 import com.example.playlistsync.storage.StorageManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,17 +26,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Zentrale Player-Steuerung fuer die UI. Verbindet sich als MediaController mit
- * [PlaybackService] (MediaSessionService) - dadurch laeuft die Wiedergabe auch
- * im Hintergrund weiter und erscheint in der Benachrichtigung/Sperrbildschirm.
- *
- * Lebt als Singleton in [com.example.playlistsync.PlaylistSyncApp].
- */
+/** Zustand des Offline-Players (nur lokale Dateien aus dem Musikordner). */
 data class PlaybackState(
-    val track: IndexedTrack? = null,
-    val folderName: String? = null,
-    val queue: List<IndexedTrack> = emptyList(),
+    val track: Track? = null,
+    /** ID der Playlist, aus der die aktuelle Warteschlange stammt. */
+    val contextId: String = "",
+    val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -51,25 +48,27 @@ data class PlaybackState(
     }
 }
 
+/**
+ * Zentrale Offline-Player-Steuerung fuer die UI.
+ *
+ * Verbindet sich als MediaController mit [PlaybackService]; die Wiedergabe
+ * laeuft dadurch auch im Hintergrund und erscheint in Benachrichtigung und
+ * Sperrbildschirm. Es werden ausschliesslich lokale Dateien abgespielt -
+ * es gibt keine Online-Streams, Radio-Queues oder Empfehlungen.
+ */
 class PlaybackController(context: Context) {
 
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
-    /** Wird gerufen, wenn eine Online-Radio-Queue endet (neue Vorschlaege nachladen). */
-    var onOnlineQueueEnd: (() -> Unit)? = null
+    /** Wird gerufen, sobald ein lokaler Titel erfolgreich zu spielen beginnt. */
+    var onTrackPlaybackStarted: ((Track, String) -> Unit)? = null
 
-    /** Wird gerufen, wenn ein Online-Stream nicht aufloesbar ist (naechster/Fallback). */
-    var onOnlineStreamFailed: (() -> Unit)? = null
-
-    /** Wird gerufen, sobald ein Online-Titel erfolgreich aufgeloest wurde. */
-    var onOnlineTrackStarted: (() -> Unit)? = null
-
-    /** Wird gerufen, wenn die lokale Audiodatei eines Titels fehlt. */
-    var onLocalTrackMissing: ((IndexedTrack) -> Unit)? = null
+    /** Wird gerufen, wenn die Audiodatei eines Titels fehlt (danach wird automatisch gesprungen). */
+    var onTrackMissing: ((Track) -> Unit)? = null
 
     private var controller: MediaController? = null
 
@@ -77,18 +76,25 @@ class PlaybackController(context: Context) {
     private var fadeSeconds: Int = 3
     private var fadingIn = false
 
+    /** Wiedergabekontext (Playlist) fuer automatisches Nachfuellen. */
+    private var contextTracks: List<Track> = emptyList()
+    private var refillCursor: Int = 0
+
+    private var loadGeneration = 0
+    private var loadJob: Job? = null
+    private var consecutiveMissing = 0
+    private val shuffleVisited = mutableSetOf<Int>()
+
     fun setFadeSeconds(seconds: Int) {
         fadeSeconds = seconds.coerceIn(0, 10)
     }
 
     init {
-        val nextReceiver = object : android.content.BroadcastReceiver() {
+        val nextReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == PlaybackService.ACTION_NEXT_BROADCAST) next()
             }
         }
-        // Android 14+ verlangt RECEIVER_NOT_EXPORTED fuer interne Broadcasts;
-        // ohne Flag wirft registerReceiver eine SecurityException beim Start.
         ContextCompat.registerReceiver(
             appContext,
             nextReceiver,
@@ -107,10 +113,19 @@ class PlaybackController(context: Context) {
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
-                            if (playbackState == Player.STATE_ENDED) {
-                                // Song zu Ende: naechsten starten oder wiederholen.
-                                advanceAutomatically()
+                            when (playbackState) {
+                                Player.STATE_BUFFERING -> _state.update {
+                                    if (it.track != null) it.copy(isBuffering = true) else it
+                                }
+                                Player.STATE_READY -> _state.update { it.copy(isBuffering = false) }
+                                Player.STATE_ENDED -> advanceAutomatically()
                             }
+                        }
+
+                        override fun onPlayerError(error: PlaybackException) {
+                            // Datei wahrend der Wiedergabe entfernt/unlesbar: melden und weiterspringen.
+                            val track = _state.value.track ?: return
+                            handleMissingTrack(track, loadGeneration)
                         }
                     })
                 }
@@ -119,7 +134,7 @@ class PlaybackController(context: Context) {
             }
         }, ContextCompat.getMainExecutor(appContext))
 
-        // Position & Ueberblendung regelmaessig aktualisieren.
+        // Position und Ueberblendung regelmaessig aktualisieren.
         scope.launch {
             var tick = 0
             while (isActive) {
@@ -127,10 +142,11 @@ class PlaybackController(context: Context) {
                 if (c != null && _state.value.track != null) {
                     applyFade(c)
                     if (tick % 5 == 0) {
+                        val duration = c.duration
                         _state.update {
                             it.copy(
                                 positionMs = c.currentPosition.coerceAtLeast(0),
-                                durationMs = c.duration.takeIf { d -> d > 0 } ?: it.durationMs
+                                durationMs = if (duration > 0) duration else it.durationMs
                             )
                         }
                     }
@@ -141,33 +157,63 @@ class PlaybackController(context: Context) {
         }
     }
 
-    /** Spielt [tracks] ab [startIndex] (z. B. eine ganze Playlist aus dem Detail-Screen). */
-    fun playQueue(tracks: List<IndexedTrack>, startIndex: Int, folderName: String) {
+    // --- Start / Kontext -------------------------------------------------------
+
+    /**
+     * Spielt einen Titel aus einer Playlist ab [startIndex]. Die Warteschlange
+     * startet mit diesem Titel und den naechsten 10 Titeln der Playlist und
+     * fuellt automatisch weiter nach.
+     */
+    fun playFromPlaylist(playlistId: String, tracks: List<Track>, startIndex: Int) {
         if (tracks.isEmpty() || startIndex !in tracks.indices) return
-        shufflePlayed.clear()
+        val setup = QueueLogic.queueFromIndex(tracks, startIndex)
+        startSetup(playlistId, tracks, setup)
+    }
+
+    /**
+     * App-Start: baut die Warteschlange komplett neu aus der zuletzt gespielten
+     * Playlist und startet den zuletzt gespielten Titel automatisch.
+     */
+    fun restoreAndPlay(playlistId: String, tracks: List<Track>, lastTrack: Track?) {
+        if (lastTrack == null) return
+        if (tracks.isEmpty() && lastTrack.filename.isBlank()) return
+        val setup = QueueLogic.initialQueue(tracks, lastTrack)
+        if (setup.queue.isEmpty()) return
+        startSetup(playlistId, tracks, setup)
+    }
+
+    private fun startSetup(playlistId: String, tracks: List<Track>, setup: QueueSetup) {
+        if (setup.queue.isEmpty()) return
+        loadJob?.cancel()
+        loadGeneration++
+        consecutiveMissing = 0
+        shuffleVisited.clear()
+        contextTracks = tracks
+        refillCursor = setup.cursor
+        val index = setup.currentIndex.coerceIn(setup.queue.indices)
         _state.update {
-            it.copy(queue = tracks, queueIndex = startIndex, folderName = folderName)
+            it.copy(
+                contextId = playlistId,
+                queue = setup.queue,
+                queueIndex = index
+            )
         }
         loadCurrent()
     }
 
-    /** Spielt eine Online-Queue (Radio/Vorschlaege); Stream-URLs werden lazy aufgeloest. */
-    fun playOnlineQueue(tracks: List<IndexedTrack>, startIndex: Int) {
-        if (tracks.isEmpty()) return
-        val idx = startIndex.coerceIn(tracks.indices)
-        shufflePlayed.clear()
-        _state.update {
-            it.copy(
-                queue = tracks,
-                queueIndex = idx,
-                folderName = "online",
-                track = tracks[idx],
-                positionMs = 0,
-                durationMs = tracks[idx].durationMs,
-                isBuffering = true,
-                isPlaying = false
-            )
+    // --- Wiedergabe-Steuerung --------------------------------------------------
+
+    /** Springt direkt zu einem Eintrag der Warteschlange (Tippen in der Queue-Ansicht). */
+    fun playQueueAt(index: Int) {
+        val s = _state.value
+        if (index !in s.queue.indices) return
+        if (index == s.queueIndex && s.track != null) {
+            if (!s.isPlaying) controller?.play()
+            return
         }
+        shuffleVisited.clear()
+        consecutiveMissing = 0
+        _state.update { it.copy(queueIndex = index) }
         loadCurrent()
     }
 
@@ -179,9 +225,10 @@ class PlaybackController(context: Context) {
 
     fun seekTo(ms: Long) {
         val c = controller ?: return
-        val duration = c.duration.coerceAtLeast(0)
-        c.seekTo(ms.coerceIn(0, duration))
-        _state.update { it.copy(positionMs = ms) }
+        val duration = c.duration
+        val target = if (duration > 0) ms.coerceIn(0, duration) else ms.coerceAtLeast(0)
+        c.seekTo(target)
+        _state.update { it.copy(positionMs = target.coerceAtLeast(0)) }
     }
 
     fun seekBy(deltaMs: Long) {
@@ -189,12 +236,13 @@ class PlaybackController(context: Context) {
     }
 
     fun next() {
+        maybeRefill()
         val s = _state.value
         if (s.queue.isEmpty()) return
         val idx = nextIndex(s)
         if (idx == null) {
             controller?.pause()
-            if (s.folderName == "online") onOnlineQueueEnd?.invoke()
+            _state.update { it.copy(isPlaying = false) }
             return
         }
         _state.update { it.copy(queueIndex = idx) }
@@ -209,8 +257,12 @@ class PlaybackController(context: Context) {
         }
         val s = _state.value
         if (s.queue.isEmpty()) return
-        var idx = s.queueIndex - 1
-        if (idx < 0) idx = if (s.repeatMode != PlaybackState.Repeat.OFF) s.queue.size - 1 else 0
+        val idx = QueueLogic.previousSequentialIndex(
+            s.queue.size,
+            s.queueIndex,
+            repeatAll = s.repeatMode != PlaybackState.Repeat.OFF
+        )
+        if (idx < 0 || idx == s.queueIndex) return
         _state.update { it.copy(queueIndex = idx) }
         loadCurrent()
     }
@@ -223,22 +275,89 @@ class PlaybackController(context: Context) {
         }
         _state.update { it.copy(repeatMode = next) }
         applyPlayerRepeatMode()
+        maybeRefill()
     }
 
     fun toggleShuffle() {
+        shuffleVisited.clear()
         _state.update { it.copy(shuffle = !it.shuffle) }
     }
 
+    /** Stoppt die Wiedergabe und leert die Warteschlange. */
     fun stop() {
+        clearPlayback(keepRepeatSettings = true)
+    }
+
+    private fun clearPlayback(keepRepeatSettings: Boolean) {
+        loadJob?.cancel()
+        loadJob = null
+        loadGeneration++
+        consecutiveMissing = 0
+        shuffleVisited.clear()
+        contextTracks = emptyList()
+        refillCursor = 0
         controller?.stop()
-        _state.update { PlaybackState(repeatMode = it.repeatMode, shuffle = it.shuffle) }
+        fadingIn = false
+        _state.update { old ->
+            if (keepRepeatSettings) PlaybackState(repeatMode = old.repeatMode, shuffle = old.shuffle)
+            else PlaybackState()
+        }
+    }
+
+    // --- Warteschlange bearbeiten (nur im Speicher, Playlists bleiben unberuehrt) ---
+
+    fun moveQueueItem(from: Int, to: Int) {
+        val s = _state.value
+        if (from !in s.queue.indices) return
+        val target = to.coerceIn(0, s.queue.lastIndex)
+        val edit = QueueLogic.move(s.queue, s.queueIndex, from, target)
+        if (edit.queue == s.queue && edit.currentIndex == s.queueIndex) return
+        shuffleVisited.clear()
+        _state.update { it.copy(queue = edit.queue, queueIndex = edit.currentIndex) }
+    }
+
+    fun removeQueueItem(index: Int) {
+        val s = _state.value
+        if (index !in s.queue.indices) return
+        val edit = QueueLogic.remove(s.queue, s.queueIndex, index)
+        shuffleVisited.clear()
+        if (edit.queue.isEmpty()) {
+            clearPlayback(keepRepeatSettings = true)
+            return
+        }
+        val removedCurrent = index == s.queueIndex
+        _state.update { it.copy(queue = edit.queue, queueIndex = edit.currentIndex) }
+        if (removedCurrent) {
+            loadCurrent()
+        }
+    }
+
+    /**
+     * Fuegt einen lokalen Titel an der gewuenschten Warteschlangenposition ein.
+     * Manuelle Einfuegungen werden beim naechsten App-Start verworfen.
+     */
+    fun insertQueueTrack(track: Track, index: Int) {
+        val s = _state.value
+        val wasEmpty = s.queue.isEmpty()
+        val edit = QueueLogic.insert(s.queue, s.queueIndex, track, index)
+        shuffleVisited.clear()
+        _state.update { it.copy(queue = edit.queue, queueIndex = edit.currentIndex) }
+        if (wasEmpty && edit.queue.isNotEmpty()) loadCurrent()
     }
 
     // --- intern ---------------------------------------------------------------
 
+    private fun maybeRefill() {
+        val s = _state.value
+        if (!QueueLogic.shouldRefill(s.queue.size, s.queueIndex, refillCursor, contextTracks.size)) return
+        val (newQueue, newCursor) = QueueLogic.refill(s.queue, refillCursor, contextTracks)
+        refillCursor = newCursor
+        if (newQueue.size != s.queue.size) {
+            _state.update { it.copy(queue = newQueue) }
+        }
+    }
+
     private fun applyPlayerRepeatMode() {
-        // Nur ONE an den Player geben: er hat immer genau ein MediaItem, ein
-        // REPEAT_MODE_ALL wuerde sonst ebenfalls denselben Song wiederholen.
         controller?.repeatMode =
             if (_state.value.repeatMode == PlaybackState.Repeat.ONE) Player.REPEAT_MODE_ONE
             else Player.REPEAT_MODE_OFF
@@ -248,11 +367,16 @@ class PlaybackController(context: Context) {
         val fadeMs = fadeSeconds * 1000L
         if (fadeMs <= 0) {
             c.volume = 1f
+            fadingIn = false
             return
         }
         val dur = c.duration
         val pos = c.currentPosition
-        if (dur <= 0) return
+        if (dur <= 0 || dur > 24 * 60 * 60 * 1000L) {
+            c.volume = 1f
+            fadingIn = false
+            return
+        }
         val volume = when {
             fadingIn && pos < fadeMs -> pos.toFloat() / fadeMs
             pos > dur - fadeMs -> (dur - pos).toFloat() / fadeMs
@@ -262,14 +386,13 @@ class PlaybackController(context: Context) {
         c.volume = volume
     }
 
-    /** Generationszaehler: veraltete Ladevorgaenge duerfen den aktuellen Track nicht ueberschreiben. */
-    private var loadGeneration = 0
-    private var loadJob: kotlinx.coroutines.Job? = null
-    private val shufflePlayed = mutableSetOf<Int>()
-
     private fun loadCurrent() {
         val s = _state.value
-        val track = s.queue.getOrNull(s.queueIndex) ?: return
+        val track = s.queue.getOrNull(s.queueIndex)
+        if (track == null) {
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+            return
+        }
         loadJob?.cancel()
         val generation = ++loadGeneration
         _state.update {
@@ -281,62 +404,49 @@ class PlaybackController(context: Context) {
                 isPlaying = false
             )
         }
-        val folder = s.folderName ?: return
+        val playbackContextId = s.contextId
         loadJob = scope.launch {
-            if (folder == "online") {
-                // Online: YouTube-Video-ID ggf. per Suche ermitteln und Stream-URL holen.
-                val resolved = withContext(Dispatchers.IO) {
-                    runCatching { RadioRecommender.resolveStreamUrl(track) }.getOrNull()
-                }
-                if (generation != loadGeneration) return@launch
-                val c = awaitController() ?: return@launch
-                if (generation != loadGeneration) return@launch
-                if (resolved == null) {
-                    c.stop()
-                    _state.update { it.copy(isPlaying = false, isBuffering = false) }
-                    onOnlineStreamFailed?.invoke()
-                    return@launch
-                }
-                val updatedTrack = track.copy(youtubeId = resolved.videoId)
-                replaceQueueTrack(s.queueIndex, updatedTrack, generation)
-                _state.update { it.copy(track = updatedTrack, isBuffering = false) }
-                ListeningHistory.record(updatedTrack)
-                onOnlineTrackStarted?.invoke()
-                startPlayback(c, resolved.url)
-            } else {
-                val mediaUri: Uri? = withContext(Dispatchers.IO) {
-                    val filename = track.filename
-                    if (filename.isBlank()) return@withContext null
-                    val root = StorageManager.getMusicFolder(appContext)
-                    // Gemeinsamer Musikordner; Legacy-Unterordner als Fallback.
-                    root?.findFile(filename)?.uri
-                        ?: root?.findFile(folder)?.findFile(filename)?.uri
-                }
-                if (generation != loadGeneration) return@launch
-                val c = awaitController() ?: return@launch
-                if (generation != loadGeneration) return@launch
-                if (mediaUri == null) {
-                    // Alten Ton stoppen, damit kein vorheriger Song weiterklingt.
-                    c.stop()
-                    _state.update { it.copy(isPlaying = false, isBuffering = false) }
-                    onLocalTrackMissing?.invoke(track)
-                    return@launch
-                }
-                _state.update { it.copy(isBuffering = false) }
-                ListeningHistory.record(track)
-                startPlayback(c, mediaUri.toString())
+            val mediaUri = withContext(Dispatchers.IO) {
+                StorageManager.resolveAudioUri(appContext, track.filename)
             }
+            if (generation != loadGeneration) return@launch
+            val c = awaitController()
+            if (generation != loadGeneration) return@launch
+            if (mediaUri == null) {
+                handleMissingTrack(track, generation)
+                return@launch
+            }
+            if (c == null) {
+                _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                return@launch
+            }
+            consecutiveMissing = 0
+            _state.update { it.copy(isBuffering = false) }
+            onTrackPlaybackStarted?.invoke(track, playbackContextId)
+            startPlayback(c, mediaUri)
         }
     }
 
-    private fun replaceQueueTrack(index: Int, updated: IndexedTrack, generation: Int) {
+    /**
+     * Fehlende Datei: kurz melden und automatisch zum naechsten Titel springen.
+     * Sind alle Titel der Warteschlange nicht abspielbar, wird gestoppt.
+     */
+    private fun handleMissingTrack(track: Track, generation: Int) {
         if (generation != loadGeneration) return
-        _state.update { st ->
-            if (index !in st.queue.indices) return@update st
-            val queue = st.queue.toMutableList()
-            queue[index] = updated
-            st.copy(queue = queue, track = if (st.queueIndex == index) updated else st.track)
+        onTrackMissing?.invoke(track)
+        consecutiveMissing++
+        val s = _state.value
+        if (consecutiveMissing >= s.queue.size.coerceAtLeast(1)) {
+            clearPlayback(keepRepeatSettings = true)
+            return
         }
+        val idx = nextIndex(s)
+        if (idx == null) {
+            clearPlayback(keepRepeatSettings = true)
+            return
+        }
+        _state.update { it.copy(queueIndex = idx) }
+        loadCurrent()
     }
 
     private fun startPlayback(c: MediaController, uri: String) {
@@ -349,7 +459,6 @@ class PlaybackController(context: Context) {
         _state.update { it.copy(isBuffering = false) }
     }
 
-    /** Wartet kurz, bis die MediaController-Verbindung steht (Service startet asynchron). */
     private suspend fun awaitController(): MediaController? {
         repeat(50) {
             controller?.let { return it }
@@ -365,33 +474,31 @@ class PlaybackController(context: Context) {
             controller?.play()
             return
         }
-        val idx = nextIndex(s)
+        maybeRefill()
+        val updated = _state.value
+        val idx = nextIndex(updated)
         if (idx == null) {
-            if (s.folderName == "online") onOnlineQueueEnd?.invoke()
+            controller?.pause()
+            _state.update { it.copy(isPlaying = false) }
             return
         }
         _state.update { it.copy(queueIndex = idx) }
         loadCurrent()
     }
 
-    /** Naechster Index; null = Ende ohne Wiederholung. */
+    /** Naechster Index gemaess Shuffle/Repeat; null = Ende ohne Wiederholung. */
     private fun nextIndex(s: PlaybackState): Int? {
         if (s.queue.isEmpty()) return null
+        val repeatAll = s.repeatMode != PlaybackState.Repeat.OFF
         if (s.shuffle && s.queue.size > 1) {
-            shufflePlayed.add(s.queueIndex)
-            if (s.repeatMode == PlaybackState.Repeat.OFF) {
-                // Jeden Song genau einmal, dann Ende (kein endlos Shuffeln).
-                val remaining = s.queue.indices.filter { it !in shufflePlayed }
-                return remaining.randomOrNull()
-            }
-            val others = s.queue.indices.filter { it != s.queueIndex }
-            return others.random()
+            shuffleVisited.add(s.queueIndex)
+            val unvisited = s.queue.indices.filter { it != s.queueIndex && it !in shuffleVisited }
+            if (unvisited.isNotEmpty()) return unvisited.random()
+            if (!repeatAll) return null
+            shuffleVisited.clear()
+            shuffleVisited.add(s.queueIndex)
+            return s.queue.indices.filter { it != s.queueIndex }.random()
         }
-        val next = s.queueIndex + 1
-        return when {
-            next < s.queue.size -> next
-            s.repeatMode != PlaybackState.Repeat.OFF -> 0
-            else -> null
-        }
+        return QueueLogic.nextSequentialIndex(s.queue.size, s.queueIndex, repeatAll)
     }
 }

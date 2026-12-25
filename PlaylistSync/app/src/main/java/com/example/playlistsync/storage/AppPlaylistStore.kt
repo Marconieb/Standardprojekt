@@ -1,141 +1,151 @@
 package com.example.playlistsync.storage
 
 import android.content.Context
-import com.example.playlistsync.model.IndexedTrack
-import com.google.gson.Gson
-import com.google.gson.GsonBuilder
-import com.google.gson.JsonDeserializationContext
-import com.google.gson.JsonDeserializer
-import com.google.gson.JsonElement
-import com.google.gson.JsonObject
-import com.google.gson.reflect.TypeToken
+import com.example.playlistsync.model.AppData
+import com.example.playlistsync.model.LastPlayed
+import com.example.playlistsync.model.Playlist
+import com.example.playlistsync.model.Track
 import java.io.File
-import java.lang.reflect.Type
+import java.util.UUID
 
 /**
- * Speichert Playlists app-intern (filesDir/app_playlists.json) statt als
- * Unterordner im Dateisystem. Alle Audiodateien liegen gemeinsam in einem
- * einzigen vom Nutzer waehlbaren Musik-Ordner; die Zuordnung zu Playlists
- * erfolgt ausschliesslich hier in der App.
+ * Persistenz des App-Datenbestands (Playlists, Metadaten-Cache, zuletzt
+ * gespielter Titel) in `filesDir/playlist_sync_v2.json`.
+ *
+ * Alle Audio-Dateien liegen im Musikordner; die Playlist-Zuordnung und
+ * Reihenfolge lebt ausschliesslich hier. Schreibvorgaenge sind atomar
+ * (Temp-Datei + Umbenennen) und threadsicher, damit UI-Aktionen und ein
+ * laufender Download sich nicht gegenseitig ueberschreiben.
  */
 object AppPlaylistStore {
 
-    private const val FILE_NAME = "app_playlists.json"
-    private const val TEMP_NAME = "app_playlists.json.tmp"
-
-    /**
-     * Gson umgeht Kotlin-Defaults und kann in alten/defekten JSON-Dateien
-     * null-Werte in nicht-null Felder schreiben. Der Adapter normalisiert
-     * jeden Track beim Lesen, damit UI und Player nie an null-Feldern abstuerzen.
-     */
-    private class IndexedTrackAdapter : JsonDeserializer<IndexedTrack> {
-        override fun deserialize(json: JsonElement, typeOfT: Type, context: JsonDeserializationContext): IndexedTrack {
-            val obj = if (json.isJsonObject) json.asJsonObject else JsonObject()
-            val id = obj.stringOrNull("spotifyTrackId").orEmpty()
-            val title = obj.stringOrNull("title")?.trim()?.takeIf { it.isNotEmpty() } ?: "Unbekannter Titel"
-            val artist = obj.stringOrNull("artist")?.trim().orEmpty()
-            val duration = (obj.longOrNull("durationMs") ?: 0L).coerceAtLeast(0L)
-            val filename = obj.stringOrNull("filename")?.trim().orEmpty()
-            val youtubeId = obj.stringOrNull("youtubeId")?.takeIf { it.isNotBlank() }
-            val coverUrl = obj.stringOrNull("coverUrl")?.takeIf { it.isNotBlank() }
-            return IndexedTrack(
-                spotifyTrackId = id,
-                title = title,
-                artist = artist,
-                durationMs = duration,
-                filename = filename,
-                youtubeId = youtubeId,
-                coverUrl = coverUrl
-            )
-        }
-
-        private fun JsonObject.stringOrNull(key: String): String? {
-            val value = get(key) ?: return null
-            if (value.isJsonNull || !value.isJsonPrimitive) return null
-            return runCatching { value.asString }.getOrNull()
-        }
-
-        private fun JsonObject.longOrNull(key: String): Long? {
-            val value = get(key) ?: return null
-            if (value.isJsonNull || !value.isJsonPrimitive) return null
-            return runCatching { value.asLong }.getOrNull()
-        }
-    }
-
-    private val gson: Gson = GsonBuilder()
-        .registerTypeAdapter(IndexedTrack::class.java, IndexedTrackAdapter())
-        .create()
-
-    // Nullable Felder: Gson umgeht Kotlin-Defaults bei fehlenden/alten Feldern.
-    data class StoredPlaylist(
-        val id: String? = null,
-        val name: String? = null,
-        val source: String? = null,
-        val coverUrl: String? = null,
-        val lastSynced: String? = null,
-        val tracks: MutableList<IndexedTrack>? = null
-    ) {
-        val safeId: String get() = id.orEmpty()
-        val safeName: String get() = name ?: safeId
-        val safeSource: String get() = source ?: "spotify"
-        val safeTracks: MutableList<IndexedTrack>
-            get() = tracks?.filterNotNull()?.toMutableList() ?: mutableListOf()
-    }
+    private const val FILE_NAME = "playlist_sync_v2.json"
+    private const val TEMP_NAME = "playlist_sync_v2.json.tmp"
 
     private fun file(context: Context) = File(context.filesDir, FILE_NAME)
     private fun tempFile(context: Context) = File(context.filesDir, TEMP_NAME)
 
-    /** Parst den JSON-Inhalt; oeffentlich fuer Unit-Tests der Alt-Datei-Kompatibilitaet. */
-    fun parseStored(json: String): List<StoredPlaylist> {
-        if (json.isBlank()) return emptyList()
-        return runCatching {
-            val type = object : TypeToken<MutableList<StoredPlaylist>>() {}.type
-            val list: List<StoredPlaylist>? = gson.fromJson(json, type)
-            list.orEmpty().filterNotNull().filter { it.safeId.isNotBlank() }
-        }.getOrDefault(emptyList())
-    }
+    fun newPlaylistId(): String =
+        "pl_" + UUID.randomUUID().toString().replace("-", "").take(12)
 
-    fun load(context: Context): MutableList<StoredPlaylist> {
+    @Synchronized
+    fun load(context: Context): AppData {
         val f = file(context)
-        if (!f.exists()) return mutableListOf()
-        return parseStored(runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")).toMutableList()
+        if (!f.exists()) return AppData()
+        return AppStoreCodec.decode(runCatching { f.readText(Charsets.UTF_8) }.getOrDefault(""))
     }
 
-    /** Atomares Schreiben ueber Temp-Datei + Rename, damit ein Abbruch den Index nicht zerstoert. */
-    fun save(context: Context, playlists: List<StoredPlaylist>) {
+    @Synchronized
+    fun save(context: Context, data: AppData) {
         val tmp = tempFile(context)
         val target = file(context)
+        val json = AppStoreCodec.encode(data)
         runCatching {
-            tmp.writeText(gson.toJson(playlists), Charsets.UTF_8)
+            tmp.writeText(json, Charsets.UTF_8)
             if (!tmp.renameTo(target)) {
-                // Auf manchen Dateisystemen ersetzt renameTo eine bestehende Datei nicht.
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
         }
     }
 
-    fun upsert(context: Context, playlist: StoredPlaylist) {
-        val list = load(context)
-        val idx = list.indexOfFirst { it.safeId == playlist.safeId }
-        if (idx >= 0) list[idx] = playlist else list.add(playlist)
-        save(context, list)
+    /** Atomarer Read-Modify-Write unter einem Monitor. */
+    @Synchronized
+    fun update(context: Context, transform: (AppData) -> AppData): AppData {
+        val current = load(context)
+        val next = transform(current)
+        if (next != current) save(context, next)
+        return next
     }
 
-    fun delete(context: Context, playlistId: String) {
-        save(context, load(context).filterNot { it.safeId == playlistId })
-    }
-
-    fun find(context: Context, playlistId: String): StoredPlaylist? =
-        load(context).firstOrNull { it.safeId == playlistId }
-
-    /** Alle bekannten Downloads (ueber alle Playlists hinweg), nach Dateiname. */
-    fun allDownloadedFiles(context: Context): Set<String> =
-        load(context).flatMap { it.safeTracks }.map { it.filename }.filter { it.isNotBlank() }.toSet()
-
-    /** Prueft ob ein Titel/Interpret bereits in irgendeiner Playlist gespeichert ist. */
-    fun containsSong(context: Context, title: String, artist: String = ""): Boolean =
-        load(context).flatMap { it.safeTracks }.any { track ->
-            PlaylistTrackMatcher.matches(track, title, artist)
+    fun createPlaylist(
+        context: Context,
+        name: String,
+        source: String = "local",
+        sourcePlaylistId: String? = null,
+        coverUrl: String? = null,
+        tracks: List<Track> = emptyList(),
+        id: String = newPlaylistId()
+    ): Playlist {
+        val createdAt = System.currentTimeMillis()
+        val updated = update(context) { data ->
+            AppDataOps.createPlaylist(
+                data = data,
+                id = id,
+                name = name,
+                source = source,
+                sourcePlaylistId = sourcePlaylistId,
+                coverUrl = coverUrl,
+                tracks = tracks,
+                createdAt = createdAt
+            )
         }
+        return updated.playlists.first { it.id == id }
+    }
+
+    fun upsertPlaylist(context: Context, playlist: Playlist): AppData = update(context) { data ->
+        if (data.playlists.any { it.id == playlist.id }) {
+            data.copy(playlists = data.playlists.map { if (it.id == playlist.id) playlist else it })
+        } else {
+            data.copy(playlists = data.playlists + playlist)
+        }
+    }
+
+    fun findPlaylistBySource(context: Context, source: String, sourcePlaylistId: String): Playlist? =
+        load(context).playlists.firstOrNull {
+            it.source == source && it.sourcePlaylistId == sourcePlaylistId
+        }
+
+    fun renamePlaylist(context: Context, playlistId: String, newName: String): AppData =
+        update(context) { data ->
+            AppDataOps.updatePlaylist(data, playlistId) { it.copy(name = newName.trim()) }
+        }
+
+    fun deletePlaylist(context: Context, playlistId: String): AppData =
+        update(context) { data -> AppDataOps.deletePlaylist(data, playlistId) }
+
+    fun addTracks(
+        context: Context,
+        playlistId: String,
+        tracks: List<Track>,
+        skipExistingIds: Boolean = false
+    ): AppData = update(context) { data ->
+        AppDataOps.addTracks(data, playlistId, tracks, skipExistingIds)
+            .let { withMeta(it, tracks) }
+    }
+
+    fun removeTrackAt(context: Context, playlistId: String, index: Int): AppData =
+        update(context) { data -> AppDataOps.removeTrackAt(data, playlistId, index) }
+
+    fun moveTrack(context: Context, playlistId: String, from: Int, to: Int): AppData =
+        update(context) { data -> AppDataOps.moveTrack(data, playlistId, from, to) }
+
+    fun updatePlaylist(context: Context, playlistId: String, transform: (Playlist) -> Playlist): AppData =
+        update(context) { data -> AppDataOps.updatePlaylist(data, playlistId, transform) }
+
+    fun removeTracksByRemoteIds(
+        context: Context,
+        playlistId: String,
+        remoteIdsToRemove: Set<String>
+    ): AppData = update(context) { data ->
+        if (remoteIdsToRemove.isEmpty()) data
+        else AppDataOps.updatePlaylist(data, playlistId) { playlist ->
+            playlist.copy(tracks = playlist.tracks.filterNot { t ->
+                val remote = t.remoteTrackId
+                remote != null && remote in remoteIdsToRemove
+            })
+        }
+    }
+
+    fun putMeta(context: Context, track: Track): AppData =
+        update(context) { data -> AppDataOps.putMeta(data, track) }
+
+    fun putMetaForTracks(context: Context, tracks: List<Track>): AppData =
+        update(context) { data -> withMeta(data, tracks) }
+
+    fun setLastPlayed(context: Context, lastPlayed: LastPlayed): AppData =
+        update(context) { data -> data.copy(lastPlayed = lastPlayed) }
+
+    private fun withMeta(data: AppData, tracks: List<Track>): AppData =
+        tracks.fold(data) { acc, track -> AppDataOps.putMeta(acc, track) }
 }

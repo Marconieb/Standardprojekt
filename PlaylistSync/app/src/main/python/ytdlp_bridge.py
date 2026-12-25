@@ -3,13 +3,11 @@ Python-Bruecke fuer yt-dlp. Laeuft eingebettet im Android-Prozess via Chaquopy.
 Wird aus Kotlin heraus aufgerufen (siehe download/YtDlpBridge.kt).
 
 Funktionen:
-- search_candidates(query, limit): reine Metadaten-Suche auf YouTube, kein Download.
-- youtube_mix(video_id, limit): YouTube-Auto-Mix (aehnliche Titel) als Metadaten.
-- probe_url(url): Metadaten einer direkten Medien-URL (z. B. SoundCloud).
+- search_candidates(query, limit): reine Metadaten-Suche nach einzelnen Songs
+  auf YouTube, kein Download und keine Playlist-/Radio-Funktion.
 - download_audio(video_url, output_dir, output_basename, progress_listener):
   laedt die beste verfuegbare Audiospur unkonvertiert herunter (Konvertierung
   nach MP3/WAV/FLAC passiert danach in Kotlin via FFmpegKit).
-- get_stream_url(video_url): direkte Audio-Stream-URL fuer den Webplayer.
 """
 import json
 
@@ -60,52 +58,6 @@ def search_candidates(query, limit=5):
     return json.dumps(results)
 
 
-def youtube_mix(video_id, limit=15):
-    """Liefert die YouTube-Auto-Mix-Playlist zu einem Video als Metadaten."""
-    if not video_id:
-        return json.dumps([])
-    url = "https://www.youtube.com/watch?v={}&list=RD{}".format(video_id, video_id)
-    ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-        "extract_flat": "in_playlist",
-        "noplaylist": False,
-        "playlistend": int(limit) + 1,
-        "ignoreerrors": True,
-    }
-    results = []
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-        for entry in (info or {}).get("entries") or []:
-            item = _flat_entry(entry)
-            if not item or item["video_id"] == video_id:
-                continue
-            results.append(item)
-            if len(results) >= int(limit):
-                break
-    except Exception:
-        # Mix nicht verfuegbar (z. B. altersbeschraenkt) -> leere Liste; der
-        # Aufrufer faellt auf Deezer-Radio/Charts zurueck.
-        return json.dumps([])
-    return json.dumps(results)
-
-
-def probe_url(url):
-    """Liest Titel/Interpret/Dauer/Thumbnail einer direkten Medien-URL (z. B. SoundCloud)."""
-    ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True}
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-    return json.dumps({
-        "id": str(info.get("id") or ""),
-        "title": info.get("track") or info.get("title") or "",
-        "artist": info.get("artist") or info.get("uploader") or info.get("creator") or "",
-        "duration": info.get("duration"),
-        "thumbnail": info.get("thumbnail") or "",
-    })
-
-
 def download_audio(video_url, output_dir, output_basename, progress_listener=None):
     def hook(d):
         if progress_listener is None:
@@ -134,22 +86,3 @@ def download_audio(video_url, output_dir, output_basename, progress_listener=Non
         ext = info.get("ext")
         path = output_dir + "/" + output_basename + "." + ext
         return json.dumps({"path": path, "ext": ext})
-
-
-def get_stream_url(video_url):
-    """Liefert die beste direkte Audio-Stream-URL fuer den Online-Webplayer."""
-    ydl_opts = {
-        "format": "bestaudio[acodec=opus]/bestaudio/best",
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-    }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(video_url, download=False)
-    return json.dumps({
-        "url": info.get("url") or "",
-        "title": info.get("title") or "",
-        "artist": info.get("artist") or info.get("uploader") or "",
-        "thumbnail": info.get("thumbnail") or "",
-    })

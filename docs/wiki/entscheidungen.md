@@ -3,19 +3,32 @@
 Die verbindliche Historie steht in [docs/decisions.md](../decisions.md).
 Hier nur die häufig benötigten Orientierungspunkte zusammenfassen.
 
-- Playlist-Abgleich wird manuell ausgelöst. Die ursprüngliche Spezifikation
-  enthält hierzu einen dokumentierten Konflikt.
-- Die dokumentierten Produktgrenzen sehen keinen verpflichtenden Nutzer-Login
-  und keinen eigenen Server vor. Optionale Funktionen im aktuellen Stand prüfen.
-- Der gemeinsame Musikordner und die Zuordnung in der App sind in den
-  Entscheidungen zum Redesign beschrieben.
-- Konten/Login sind vollständig entfernt (private Freunde-App); das Profil
-  speichert nur einen lokalen Anzeigenamen, Einstellungen sind eine eigene
-  Seite. Details in Runde 2 der Entscheidungen.
-- Der Equalizer ist ein fester 10-Band-Software-DSP (Media3-AudioProcessor)
-  im Player, unabhängig von den Bändern des Geräts.
-- Online-Vorschläge und Autoplay mischen Deezer-Artist-Radio und
-  YouTube-Auto-Mix anhand des lokalen Hörverlaufs und der Bibliothek.
+- Playlist-Abgleich wird ausschließlich manuell ausgelöst; die ursprüngliche
+  Spezifikation enthält hierzu einen dokumentierten Konflikt. Importierte
+  Playlists lassen sich in der Detailansicht mit ihrer Quelle abgleichen.
+- Kein Nutzer-Login, kein Konto, keine Cloud, kein eigener Server, keine
+  Spotify-Client-ID/Secrets und kein Premium-Zwang.
+- Keine Online-Wiedergabe, keine Online-Vorschläge/Empfehlungen/Radio und kein
+  automatischer Playlist-Abgleich beim App-Start (v1.6.0).
+- Gemeinsamer Musikordner mit Standard `/storage/emulated/0/Music/PlaylistSync`;
+  Playlist-Zuordnung nur in der App. Ein früher konfigurierter SAF-Ordner
+  bleibt erhalten und ist in den Einstellungen änderbar; Wechsel scannen sofort
+  neu und erhalten Playlists.
+- App-Daten liegen in `filesDir/playlist_sync_v2.json` (atomar). Alte
+  Test-Playlists werden nicht migriert; die alte SAF-Ordner-Einstellung bleibt.
+- Der Equalizer ist ein fester 10-Band-Software-DSP (Media3-AudioProcessor) im
+  Player, unabhängig von den Bändern des Geräts.
+- Warteschlange: aktueller/zuletzt gespielter Titel + nächste 10 Titel des
+  Playlist-Kontexts, Nachfüllen in 10er-Blöcken bei ≤3 verbleibenden Titeln.
+  Einfügen, Entfernen und Umsortieren gelten nur für die Sitzung und ändern
+  keine Playlist; beim Start wird die Warteschlange neu aufgebaut.
+- Fehlende Dateien zeigen eine kurze Meldung und werden automatisch
+  übersprungen (beim Laden und bei Wiedergabefehlern).
+- Der Mini-Player ist überall außer im Vollbild-Player sichtbar; die
+  Warteschlange ist eine Inhaltsseite und kein Overlay.
 
-Stand der Zusammenfassung: 2026-12-24. Bei Änderungen zuerst die verlinkte
-Entscheidung und die Implementierung prüfen. Neue Entscheidungen dort festhalten.
+Details zu Umsetzung, Prüfungen und Einschränkungen (u. a. YouTube-Bot-Prüfung
+bei yt-dlp) stehen in [docs/decisions.md](../decisions.md) und
+[docs/app-spec.md](../app-spec.md).
+
+Stand: 2026-12-25 (v1.6.0).

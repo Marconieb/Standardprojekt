@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,6 +52,7 @@ import com.example.playlistsync.player.AudioFx
 import com.example.playlistsync.player.TenBandEqSpec
 import com.example.playlistsync.ui.home.HomeViewModel
 import com.example.playlistsync.ui.theme.AppleSectionHeader
+import com.example.playlistsync.ui.theme.formatEpoch
 import kotlin.math.roundToInt
 
 /**
@@ -60,7 +62,8 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     viewModel: HomeViewModel,
-    onPickStorageFolder: () -> Unit
+    onPickStorageFolder: () -> Unit,
+    onRescan: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val fx by AudioFx.state.collectAsState()
@@ -77,24 +80,82 @@ fun SettingsScreen(
 
         // --- Speicherort ---------------------------------------------------
         SettingsCard {
-            Text("Speicherort", style = MaterialTheme.typography.labelLarge)
+            Text("Musikordner", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(4.dp))
             Text(
-                state.storageFolder ?: "App-Musikordner (automatisch)",
+                state.storageFolder.ifBlank { "/storage/emulated/0/Music/PlaylistSync" },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                if (state.storageIsCustom) "Eigener Ordner (beibehalten)"
+                else "Standardordner Music/PlaylistSync",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Alle Songs liegen in einem gemeinsamen Ordner; die Playlist-Zuordnung bleibt in der App.",
+                "Alle Songs liegen in einem gemeinsamen Ordner; die Playlist-Zuordnung bleibt in der App. " +
+                    "Ein Ordnerwechsel lässt deine Playlists erhalten und scannt sofort neu.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(10.dp))
             OutlinedButton(onClick = onPickStorageFolder, modifier = Modifier.fillMaxWidth()) {
-                Text("Speicherort ändern")
+                Text("Musikordner ändern")
+            }
+            if (state.storageIsCustom) {
+                Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = viewModel::onResetStorageFolder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Auf Standardordner zurücksetzen")
+                }
+            }
+        }
+
+        // --- Musikordner scannen -------------------------------------------
+        SettingsCard {
+            Text("Musikordner scannen", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (state.isScanning) "Musikordner wird gescannt …"
+                else "${state.localTracks.size} Songs im Musikordner",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            state.scanMessage?.takeIf { !state.isScanning }?.let { message ->
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Zuletzt geprüft: ${formatEpoch(state.scannedAt)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Inklusive Unterordner und MP3, WAV, FLAC, M4A, AAC, OGG, Opus und WebM. " +
+                    "Der Scan läuft beim App-Start automatisch.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onRescan,
+                enabled = !state.isScanning,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (state.isScanning) "Scan läuft …" else "Jetzt scannen")
             }
         }
 

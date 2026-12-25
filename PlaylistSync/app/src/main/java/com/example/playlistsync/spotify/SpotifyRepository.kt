@@ -1,9 +1,8 @@
-package com.example.playlistsync.spotify
+﻿package com.example.playlistsync.spotify
 
 import com.example.playlistsync.model.PlaylistLinkParser
 import com.example.playlistsync.model.PlaylistRef
 import com.example.playlistsync.model.PlaylistSource
-import com.example.playlistsync.model.RemotePlaylist
 import com.example.playlistsync.model.RemoteTrack
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -109,13 +108,6 @@ object SpotifyRepository : PlaylistSource {
         } catch (e: Exception) {
             null
         }
-    }
-
-    /** Kompatibilitäts-Helfer: vollständige Playlist mit allen Metadaten (bei kleinen Playlists praktisch). */
-    suspend fun fetchPlaylist(playlistId: String): RemotePlaylist = withContext(Dispatchers.IO) {
-        val ref = fetchPlaylistRef(playlistId)
-        val tracks = ref.trackIds.mapNotNull { id -> ref.knownTracks[id] ?: fetchTrack(id) }
-        RemotePlaylist(ref.playlistId, ref.name, tracks)
     }
 
     /** Echtes Album-Cover eines Tracks über Spotifys oEmbed-Endpunkt (thumbnail_url). */

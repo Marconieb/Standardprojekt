@@ -9,106 +9,152 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.playlistsync.model.RecommendedTrack
+import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.ui.theme.AppleButton
+import com.example.playlistsync.ui.theme.AppleButtonStyle
 import com.example.playlistsync.ui.theme.AppleSectionHeader
 import com.example.playlistsync.ui.theme.CoverThumb
 
 /**
- * Spotify-artiger Home-Screen:
- * - "Vorschlaege fuer dich": geschmacksnahe Online-Titel (Hoeren + Download)
- * - Eigene Playlists als Karten (Klick -> Detail)
- *
- * Playlist-Links werden bewusst nur noch ueber die Suche importiert.
+ * Start-Tab: zuletzt gehoerter Titel, eigene Playlists und schnelle Wege zu
+ * Suche bzw. Playlist-Link-Import. Es gibt keine Online-Vorschlaege.
  */
 @Composable
 fun HomeFeedScreen(
     state: HomeUiState,
     onOpenPlaylist: (String) -> Unit,
     onOpenSearch: () -> Unit,
-    onRefreshSuggestions: () -> Unit,
-    onPlayRecommendation: (RecommendedTrack) -> Unit,
-    onDownloadRecommendation: (RecommendedTrack) -> Unit
+    onPlayLastPlayed: () -> Unit,
+    onCreatePlaylist: (String) -> Unit
 ) {
+    var newPlaylistName by remember { mutableStateOf("") }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { Spacer(Modifier.height(6.dp)) }
         item {
-            Text("Entdecken", style = MaterialTheme.typography.displaySmall)
+            Text("Home", style = MaterialTheme.typography.displaySmall)
             Text(
-                "Online hören oder für unterwegs speichern",
+                "Dein Offline-Player – alle Songs liegen auf diesem Gerät.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        // --- Geschmacksnahe Vorschlaege --------------------------------------
+        // --- Schnellzugriffe: Suche & Playlist-Link-Import --------------------
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Vorschläge für dich", style = MaterialTheme.typography.titleMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppleButton(
+                    text = "Songs suchen & herunterladen",
+                    onClick = onOpenSearch,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AppleButton(
+                    text = "Playlist-Link importieren",
+                    onClick = onOpenSearch,
+                    style = AppleButtonStyle.Secondary,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        state.errorMessage?.let { message ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
-                        "Abgestimmt auf deinen Hörverlauf und deine Playlists",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        message,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(14.dp)
                     )
-                }
-                IconButton(onClick = onRefreshSuggestions, enabled = !state.isLoadingSuggestions) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Neue Vorschläge laden")
                 }
             }
         }
+
+        // --- Zuletzt gehört ---------------------------------------------------
         item {
-            when {
-                state.isLoadingSuggestions && state.homeSuggestions.isEmpty() -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                    }
-                }
-                state.homeSuggestions.isEmpty() -> {
+            val last = state.lastPlayed
+            val contextName = last?.let { lp ->
+                state.playlists.firstOrNull { it.id == lp.contextId }?.name
+            }?.takeIf { it.isNotBlank() } ?: "Musikordner"
+            AppleSectionHeader("Zuletzt gehört", contextName)
+        }
+        item {
+            val last = state.lastPlayed
+            if (last == null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
-                        "Gerade keine Vorschläge verfügbar. Tippe auf Neuladen oder höre zuerst einen Song.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        "Noch nichts abgespielt. Öffne eine Playlist und starte einen Song.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
                     )
                 }
-                else -> {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(state.homeSuggestions, key = { rec ->
-                            "${rec.videoId ?: rec.deezerId ?: rec.title}_${rec.artist}"
-                        }) { recommendation ->
-                            SuggestionCard(
-                                recommendation = recommendation,
-                                onPlay = { onPlayRecommendation(recommendation) },
-                                onDownload = { onDownloadRecommendation(recommendation) }
+            } else {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onPlayLastPlayed)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverThumb(last.coverUrl, size = 64.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                last.title.ifBlank { "Unbekannter Titel" },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                last.artist.ifBlank { "Unbekannter Interpret" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            AppleButton(
+                                text = "Weiterhören",
+                                onClick = onPlayLastPlayed,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -117,84 +163,54 @@ fun HomeFeedScreen(
         }
 
         // --- Eigene Playlists -------------------------------------------------
-        item { AppleSectionHeader("Deine Playlists") }
-        if (state.localPlaylists.isEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            "Noch keine Playlist gespeichert.",
-                            style = MaterialTheme.typography.titleSmall,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Füge in der Suche einen Spotify-/Deezer-Link oder eine Playlist aus den Treffern hinzu.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        AppleButton(
-                            text = "Zur Suche",
-                            onClick = onOpenSearch,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            }
-        } else {
-            items(state.localPlaylists, key = { it.folderName }) { playlist ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenPlaylist(playlist.folderName) }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CoverThumb(playlist.coverUrl, size = 52.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                playlist.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "${playlist.trackCount} Songs",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+        item {
+            AppleSectionHeader(
+                "Deine Playlists",
+                if (state.playlists.isEmpty()) "Noch keine Playlist angelegt"
+                else "${state.playlists.size} Playlist(s) auf diesem Gerät"
+            )
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = newPlaylistName,
+                    onValueChange = { newPlaylistName = it },
+                    label = { Text("Neue Playlist") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                AppleButton(
+                    text = "Erstellen",
+                    onClick = {
+                        val name = newPlaylistName.trim()
+                        if (name.isNotEmpty()) {
+                            onCreatePlaylist(name)
+                            newPlaylistName = ""
                         }
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
+                    },
+                    enabled = newPlaylistName.isNotBlank()
+                )
             }
         }
-
-        state.errorMessage?.let { message ->
+        if (state.playlists.isEmpty()) {
             item {
                 Text(
-                    message,
-                    color = MaterialTheme.colorScheme.error,
+                    "Erstelle oben eine leere Playlist, importiere einen Spotify-/Deezer-Link " +
+                        "oder lade einzelne Songs über die Suche herunter.",
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(8.dp)
                 )
+            }
+        } else {
+            items(state.playlists, key = { it.id }) { playlist ->
+                HomePlaylistCard(playlist = playlist, onOpen = { onOpenPlaylist(playlist.id) })
             }
         }
 
@@ -203,50 +219,43 @@ fun HomeFeedScreen(
 }
 
 @Composable
-private fun SuggestionCard(
-    recommendation: RecommendedTrack,
-    onPlay: () -> Unit,
-    onDownload: () -> Unit
-) {
+private fun HomePlaylistCard(playlist: Playlist, onOpen: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.width(160.dp).clickable(onClick = onPlay)
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            CoverThumb(
-                url = recommendation.coverUrl
-                    ?: recommendation.videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" },
-                size = 140.dp,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                recommendation.title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                recommendation.artist.ifBlank { "Unbekannter Interpret" },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPlay, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.Filled.PlayArrow,
-                        contentDescription = "Hören",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CoverThumb(playlist.coverUrl, size = 52.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    playlist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val sourceLabel = when (playlist.source) {
+                    "spotify" -> "Spotify"
+                    "deezer" -> "Deezer"
+                    else -> "Eigene Playlist"
                 }
-                IconButton(onClick = onDownload, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Filled.Download, contentDescription = "Herunterladen")
-                }
+                Text(
+                    "${playlist.tracks.size} Songs · $sourceLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = "Playlist öffnen",
+                tint = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

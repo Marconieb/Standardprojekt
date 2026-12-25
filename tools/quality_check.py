@@ -38,9 +38,11 @@ def main():
     args = parser.parse_args()
     ok = check_wiki()
     commands = [([sys.executable, str(ROOT / 'tools/test_skill_routing.py')], ROOT),
+                ([sys.executable, str(ROOT / 'tools/check_skills.py')], ROOT),
                 (['git', 'diff', '--check'], ROOT)]
     commands.extend([
-        (['node', '--test', str(ROOT / 'tools/tests/playlist-bounded-fallback.test.mjs')], ROOT),
+        (['node', '--test', str(ROOT / 'tools/tests/playlist-bounded-fallback.test.mjs'),
+          str(ROOT / 'tools/tests/code-graph-autorebuild.test.mjs')], ROOT),
         ([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(ROOT / 'tools/tests'), '-p', 'test_*.py'], ROOT),
     ])
     if args.mode in ('android', 'all'):
@@ -64,8 +66,7 @@ def main():
                   'gradlew.bat :app:pixel2api36Setup aus PlaylistSync ausführen.', flush=True)
             ok = False
         else:
-            commands.append(([str(android / 'gradlew.bat'), ':app:pixel2api36DebugAndroidTest',
-                              '--offline', '--console=plain'], android))
+            commands.append(([sys.executable, str(ROOT / 'tools/run_ui_tests.py')], ROOT))
     for command, cwd in commands:
         print('Prüfung: ' + ' '.join(command), flush=True)
         try:

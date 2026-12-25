@@ -1,6 +1,6 @@
 ---
 name: autonomous-developer
-description: Use for multi-step implementation tasks that require independent progress through verification and completion.
+description: Use for multi-step implementation tasks that require independent progress through verification and completion. Not for small one-off tasks (fast-workflow) or planning-only requests (to-plan/gstack-spec).
 ---
 
 # Autonomous developer

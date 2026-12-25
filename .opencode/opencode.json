@@ -15,7 +15,10 @@
       "model": "opencode/muse-ember-1.1-free"
     },
     "general": {
-      "model": "opencode/muse-ember-1.1-free"
+      "model": "opencode/deepseek-v4.1-flash-free"
+    },
+    "explore": {
+      "model": "opencode/deepseek-v4.1-flash-free"
     },
     "reviewer": {
       "model": "opencode/nemotron-3.5-lightning-free"
@@ -128,6 +131,30 @@
       "agent": "runner",
       "model": "opencode/deepseek-v4.1-flash-free",
       "template": "Führe `python tools/check_deps.py`, `python tools/test_playlist.py` und `python tools/verify_ffmpeg.py` parallel aus und fasse nur Fehler zusammen."
+    },
+    "graph": {
+      "description": "Code-Graph abfragen: Definition, Nutzer, Tests und Impact eines Symbols (ohne Argument: neu bauen + Statistik)",
+      "agent": "runner",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "template": "Führe `python tools/code_graph.py $ARGUMENTS` aus (ohne Argument baut der Graph neu) und fasse nur die relevanten Dateien/Zeilen zusammen."
+    },
+    "skill-retro": {
+      "description": "Skills und Modellauswahl evidenzbasiert verbessern (Skill skill-improver): Routing prüfen, Lektionen eintragen, Log pflegen",
+      "agent": "build",
+      "model": "opencode/muse-ember-1.1-free",
+      "template": "Lade den Skill `skill-improver` und führe ihn aus: `python tools/check_skills.py` und `python tools/test_skill_routing.py` laufen lassen, Evidenz aus Routing/Fallback-Log prüfen, höchstens eine Skill- und eine Modellanpassung mit Routing-Fall bzw. Logeintrag in `tools/skill-improvements.md` umsetzen. $ARGUMENTS"
+    },
+    "models": {
+      "description": "Modell-Benchmark ausführen (3 Modelle x 3 Aufgaben, kostet Free-Quote) und Ergebnisse zusammenfassen",
+      "agent": "runner",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "template": "Führe `powershell -File tools/benchmark-models.ps1 $ARGUMENTS` aus und fasse `results.csv` (Zeit, Tests bestanden) je Modell zusammen."
+    },
+    "idee": {
+      "description": "Autonom eine kleine eigene Verbesserung aus dem Ideen-Backlog oder der Session-Evidenz umsetzen, verifizieren und loggen",
+      "agent": "build",
+      "model": "opencode/muse-ember-1.1-free",
+      "template": "Autonome Verbesserungsrunde: Lies `AGENTS.md`, den Skill `skill-improver` und die Ideen-Backlog-Sektion in `tools/skill-improvements.md`. Wähle genau EINE kleine, reversible, evidenzbasierte Verbesserung (aus dem Backlog oder neu aus der Evidenz), setze sie um, verifiziere sie mit der passenden Qualitätsprüfung und logge sie in `tools/skill-improvements.md`. Regeln: keine Produkt-/Scope-Entscheidungen, keine destruktiven Änderungen, keine Commits/Pushes/Releases, höchstens ein quota-verbrauchender Diagnose-Lauf, fremde uncommittete Änderungen nicht anfassen. Wenn nichts sicher Umsetzbares vorliegt: nichts ändern, nur kurz berichten. $ARGUMENTS"
     },
     "deep": {
       "description": "Schwere Analyse / größere Umsetzung mit dem langsameren, stärkeren Modell",

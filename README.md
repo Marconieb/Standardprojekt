@@ -1,198 +1,168 @@
-# Playlist Sync (Android)
+# PlaylistSync (Android) – v1.6.0
 
-Native Android-App (Kotlin + Jetpack Compose): Spotify-Playlist-Link einfügen,
-Songs werden über YouTube gesucht/heruntergeladen und als MP3/WAV/FLAC in einem
-frei wählbaren Ordner gespeichert. "Aktualisieren" gleicht eine bereits
-heruntergeladene Playlist erneut mit Spotify ab (entfernte Songs löschen, neue
-laden). Eine Detail-Ansicht zeigt pro Playlist den Abgleich mit Spotify
-(lokal / fehlend / veraltet), erlaubt das gezielte Nachladen einzelner Songs und
-das Löschen der Playlist. Lange Syncs laufen in einem Foreground-Service mit
-Benachrichtigung weiter, auch wenn der Bildschirm aus ist.
+Native Android-App (Kotlin + Jetpack Compose): **Offline-Musikplayer** mit
+lokaler Bibliothek, editierbaren Playlists und Spotify-ähnlicher Warteschlange.
+Spotify und Deezer dienen nur als Metadaten- und Playlist-Link-Quellen;
+Musik wird ausschließlich aus dem lokalen Musikordner abgespielt.
 
-**Build-Status:** Debug- und Release-APK werden auf diesem Rechner erfolgreich gebaut
-(JDK 17, Android SDK 36) und die App wurde im Android-Emulator (API 37, x86_64)
-end-to-end getestet: Speicherort per SAF wählen, 5-Track-Playlist synchronisieren
-(2 Songs geladen → MP3 + Index im Ordner), Detail-Ansicht, Einzel-Retry, Update
-und Löschen funktionieren. Offen für echte Geräte: Foreground-Service-Notification
-und Performance des yt-dlp-Downloads (Emulator-CPU ist kein Maßstab).
+![Version](https://img.shields.io/badge/version-1.6.0-2ea44f?style=flat-square)
+![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029)-3DDC84?style=flat-square)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?style=flat-square)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material3-4285F4?style=flat-square)
+
+**[APK herunterladen (`app-release.apk`, neueste Version)](https://github.com/Marconieb/Standardprojekt/releases/latest/download/app-release.apk)** · [Alle Releases](https://github.com/Marconieb/Standardprojekt/releases)
+
+<p align="center">
+  <img src="docs/assets/home-screen.png" width="300" alt="PlaylistSync – Startbildschirm des Offline-Players">
+</p>
+
+## Funktionen
+
+- **Home & Start:** Beim Start öffnet Home, der Musikordner wird automatisch
+  gescannt und der zuletzt gespielte Titel automatisch gestartet. Die
+  Warteschlange wird dabei aus dem zuletzt gespielten Playlist-Kontext neu
+  aufgebaut.
+- **Warteschlange:** Aktueller Titel + nächste bis zu 10 Titel, automatisches
+  Nachfüllen in 10er-Blöcken. Drag & Drop sortiert, X entfernt, „+“ fügt lokale
+  Titel/Downloads an wählbarer Position ein. Änderungen gelten nur für die
+  Sitzung und verändern keine Playlist; beim Neustart wird die Warteschlange neu
+  erzeugt.
+- **Playlists:** Erstellen, umbenennen, löschen, filtern; Songs aus dem lokalen
+  Musikordner (inkl. Downloads) hinzufügen, entfernen und per Drag & Drop
+  sortieren. Importierte Playlists lassen sich manuell mit ihrer Quelle
+  abgleichen. Kein automatischer Abgleich beim App-Start.
+- **Suche & Download:** Einzel-Song-Suche über yt-dlp. Ein Suchtreffer kann in
+  eine bestehende/neue Playlist oder ohne Playlist in den Musikordner
+  heruntergeladen werden. Keine Playlist-/Band-Suche, keine Online-Vorschläge,
+  kein Radio, kein Webplayer.
+- **Playlist-Link-Import:** Öffentliche Spotify-/Deezer-Playlist-Links einfügen
+  oder teilen; die App legt eine editierbare Playlist an und lädt alle Titel
+  automatisch herunter.
+- **Player:** Media3-Hintergrundwiedergabe mit Benachrichtigung, Seek,
+  Shuffle, Wiederholung, 10-Band-Equalizer, Bass und Überblendung. Mini-Player
+  ist überall außer im Vollbild-Player sichtbar.
+- **Fehlende Dateien:** Kurze Meldung und automatischer Sprung zum nächsten
+  Titel – beim Laden und bei Wiedergabefehlern.
+- **Musikordner:** Standard `/storage/emulated/0/Music/PlaylistSync` (kein
+  Start-Dialog). Ein bestehender SAF-Ordner bleibt aktiv; Wechsel nur in den
+  Einstellungen, mit sofortigem Rescan und Erhalt der Playlists. Scan inklusive
+  Unterordner und MP3, WAV, FLAC, M4A, AAC, OGG, Opus, WebM.
 
 ## Architektur (Kurzfassung)
 
-- **UI:** Kotlin + Jetpack Compose, ein Hauptscreen inkl. Fortschrittsbalken
-  und scrollbarem Status-Log (`ui/home`)
-- **Spotify:** rein lesender Zugriff auf öffentliche Spotify-Webdaten ohne
-  Client-ID/Secret, ohne Login und ohne Premium – Embed-HTML für Name, die
-  ersten ≤100 Tracks und einen anonymen Token, danach `spclient` für die
-  **vollständige** Track-Liste beliebiger Länge und lazy `/embed/track/{id}`
-  für Metadaten jenseits der ersten 100 (`spotify/SpotifyRepository.kt`)
-- **YouTube-Suche & Download:** eingebettetes Python via **Chaquopy**
-  (kostenlos/Open Source seit Version 12.0.1) + **yt-dlp** als pip-Paket
-  (`app/src/main/python/ytdlp_bridge.py`, aufgerufen von `download/YtDlpBridge.kt`)
-- **Format-Konvertierung (MP3/WAV/FLAC):** FFmpegKit-Java-API
-  (`download/AudioConverter.kt`)
-- **Speicherung:** Storage Access Framework, ein Ordner pro Playlist
-  (`storage/StorageManager.kt`), Metadaten in `playlist_index.json`
-  (`storage/PlaylistIndexStore.kt`)
-- **Update-Logik:** `sync/PlaylistSyncManager.kt` vergleicht Spotify-Tracks mit
-  dem lokalen Index, löscht entfernte Dateien, lädt neue
+- **UI:** Kotlin + Jetpack Compose/Material 3, zentrale Zustandsverwaltung in
+  `ui/home/HomeViewModel.kt`; Navigation/Shell in `ui/AppRoot.kt`.
+- **Player & Warteschlange:** `player/PlaybackController.kt` (Media3
+  `MediaController`), `player/PlaybackService.kt`, reine testbare
+  Warteschlangenlogik in `player/QueueLogic.kt`, Queue-UI in
+  `ui/player/QueueScreen.kt`.
+- **Suche/Import/Sync:** `sync/PlaylistSyncManager.kt` (Einzeldownload,
+  Playlist-Import, manueller Abgleich), `spotify/SpotifyRepository.kt`
+  (öffentliches Embed + anonymer Token + `spclient`, ohne Login/Client-ID/
+  Premium), `deezer/DeezerRepository.kt` (öffentliche API ohne Schlüssel),
+  `download/YtDlpBridge.kt` + `app/src/main/python/ytdlp_bridge.py`,
+  `download/AudioConverter.kt` (FFmpegKit).
+- **Speicherung:** `storage/StorageManager.kt` (Standardordner per MediaStore +
+  Dateisystem-Fallback, eigener SAF-Ordner rekursiv),
+  `storage/AppPlaylistStore.kt` + `storage/AppStoreCodec.kt`
+  (`filesDir/playlist_sync_v2.json`, atomar), `storage/LocalLibrary.kt`
+  (Dateiscan/Schlüssel). Audiodateien liegen gemeinsam im Musikordner; die
+  Playlist-Zuordnung lebt nur in der App.
+- **Datenmodelle:** `model/Models.kt` (`Playlist`, `Track`, `TrackMeta`,
+  `LastPlayed`, `AppData`, `LibraryTrack`), `model/PlaylistSource.kt`,
+  `model/OnlineModels.kt` (inkl. `PlaylistLinkParser`).
 
-## Setup
+## Build und Setup
 
-1. **Voraussetzungen auf dem Build-Rechner:**
-   - Android Studio mit Android SDK Platform 36 und Build Tools 35.0.0
-     (bringt JDK 17+ mit; AGP 8.13.2 benötigt JDK 17).
-   - **Python 3.14** (genau die Major.Minor-Version aus dem `chaquopy`-Block in
-     `app/build.gradle.kts`). Auf diesem Rechner ist Python 3.14.0 installiert
-     (`py -3.14`). Falls auf deinem Rechner eine andere 3.1x-Version installiert
-     ist (mind. 3.11, weil yt-dlp das verlangt), passe `version = "3.14"` im
-     `chaquopy`-Block an und setze bei Bedarf
-     `buildPython("C:/pfad/zu/python.exe")` in denselben Block.
-2. `local.properties` wird von Android Studio beim Öffnen mit `sdk.dir`
-   befüllt (Vorlage liegt als `local.properties.example`). **Es sind keine
-   Spotify-Zugangsdaten einzutragen.**
-3. Projektordner in Android Studio öffnen ("Open" → Ordner `PlaylistSync`
-   auswählen), Gradle-Sync abwarten. Der **Gradle-Wrapper ist enthalten**
-   (Gradle 8.13); Android Studio lädt die Distribution automatisch herunter.
-   Alternativ im Terminal `gradlew.bat assembleDebug` (dann muss `JAVA_HOME` auf
-   ein JDK 17+ zeigen).
-4. App auf einem echten Gerät starten (Emulator hat i. d. R. kein Internet-/
-   Speicher-Setup, das SAF realistisch testet) und beim ersten Start einen
-   Speicherort auswählen.
+1. **Voraussetzungen:** Android Studio/Android SDK Platform 36, Build Tools
+   35.0.0, JDK 17+, Python 3.14 (Major.Minor muss zum `chaquopy`-Block in
+   `PlaylistSync/app/build.gradle.kts` passen; ggf. `version` und
+   `buildPython(...)` anpassen).
+2. `local.properties` enthält `sdk.dir` und die lokale Release-Signatur
+   (Keystore außerhalb des Repos). **Keine Spotify-Zugangsdaten und keine
+   Secrets im Quellcode.**
+3. Projekt `PlaylistSync/` öffnen oder im Terminal bauen:
+   `.\gradlew.bat :app:assembleDebug --offline` (bzw. `:app:assembleRelease`).
+4. Prüfungen:
+   - `python tools/quality_check.py --mode android` – Debug-Build,
+     Unit-Tests und Lint offline.
+   - `python tools/quality_check.py --mode quick` – Wiki-, Skill-, Routing-
+     und Werkzeugprüfungen.
+   - `python tools/quality_check.py --mode ui` – Compose-Gerätetests, falls die
+     passende Systemabbildung installiert ist (bleibt gesondert).
 
-## Was geprüft wurde (Stand: Dezember 2026)
+## Geprüfte technische Punkte
 
-Die ursprünglich in der README als "Unsicherheiten" markierten Punkte wurden
-technisch geprüft und die Build-Dateien entsprechend korrigiert:
+1. **FFmpeg:** `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9`
+   (Maven Central) enthält `libmp3lame`, `flac` und `pcm_s16le`; die
+   AudioConverter-Aufrufe nutzen diese Encoder explizit. Lizenz laut POM:
+   LGPLv3 (Community-Fork, da das Original ffmpeg-kit eingestellt wurde).
+2. **Chaquopy:** 17.2.0 mit Top-Level-`chaquopy {}`-DSL, Python 3.14 und
+   gepinntem `yt-dlp==2026.12.12`.
+3. **Gradle/AGP/Kotlin/Compose:** AGP 8.13.2, Gradle 8.13, Kotlin 2.3.21,
+   Compose BOM 2026.06.01, `compileSdk`/`targetSdk` 36, `minSdk` 29.
+4. **Spotify-Playlist-Auslesen ohne API-Login:** Embed-`__NEXT_DATA__` liefert
+   Name und die ersten ≤100 Tracks; der anonyme Token öffnet
+   `spclient.wg.spotify.com/playlist/v2/playlist/<id>` für die vollständige
+   Liste; Metadaten jenseits der ersten 100 kommen lazy über
+   `/embed/track/<id>`.
+5. **Musikordner:** Standard `Music/PlaylistSync` wird per MediaStore gelesen
+   und beschrieben (ergänzt durch Dateisystem-Fallback für Unterordner). Dafür
+   fragt die App bei Bedarf `READ_MEDIA_AUDIO` (Android 13+) bzw.
+   `READ_EXTERNAL_STORAGE` (Android 10–12) ab. Ein eigener SAF-Ordner wird
+   rekursiv über `DocumentFile` gelesen/geschrieben.
 
-1. **FFmpeg-Bibliothek:** Die ursprüngliche Koordinate
-   `dev.ffmpegkit-maintained:ffmpeg-kit-free:6.1.2` existiert so nicht (die
-   `ffmpeg-kit-free`-Reihe endet bei 6.0.4) und enthält **keinen MP3-Encoder**
-   (kein `libmp3lame` in `libavcodec.so`), womit MP3-Ausgabe fehlgeschlagen
-   wäre. Eingetragen ist jetzt `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9`
-   (Maven Central). Geprüft im AAR: gleiche Java-API
-   (`com.arthenica.ffmpegkit.FFmpegKit`, `ReturnCode`), `libmp3lame`, `flac`
-   und `pcm_s16le` enthalten, ABIs `arm64-v8a` + `x86_64`, `minSdk 24`,
-   16-KB-Page-Alignment, Abhängigkeit `com.arthenica:smart-exception-java:0.2.1`
-   (Maven Central). Lizenz laut POM: LGPLv3. Es ist ein Community-Fork eines
-   Drittanbieters (Jokobee) – das Original `ffmpeg-kit` wurde im April 2025
-   eingestellt. Die Encoder werden in `AudioConverter.kt` explizit angegeben
-   (`libmp3lame`, `pcm_s16le`, `flac`).
-2. **Chaquopy:** Version 16.0.0 unterstützte nur AGP 7.0–8.8 und wäre mit dem
-   Projekt (AGP 8.9) gescheitert. Aktualisiert auf **17.2.0** (unterstützt
-   AGP 7.3–9.5, Python 3.10–3.15). Der alte Block `android.defaultConfig.python {}`
-   ist deprecated und in Kotlin-DSL nicht mehr gültig; verwendet wird der
-   aktuelle Top-Level-Block `chaquopy { defaultConfig { version = ...; pip { ... } } }`.
-   Python ist auf **3.14** gesetzt (passend zum lokal installierten Python und
-   ausreichend für das aktuelle yt-dlp, das Python ≥ 3.11 verlangt). Chaquopy 17
-   installiert per `pip --only-binary`; `yt-dlp` liegt als reines
-   Python-Wheel (`py3-none-any`) vor. Falls der Sync trotzdem am pip-Schritt
-   scheitert, kann man im `pip`-Block `options("--no-deps")` vor
-   `install("yt-dlp")` setzen.
-3. **Gradle/AGP/Kotlin/Compose:** Die Versionen wurden auf eine geprüfte,
-   zueinander passende Kombination gestellt:
-   - Android Gradle Plugin **8.13.2** (max. API 36.1, benötigt Gradle 8.13 und
-     JDK 17, unterstützt Kotlin 2.3),
-   - Kotlin + Compose-Compiler-Plugin **2.3.21**,
-   - Gradle **8.13** (Wrapper erstmals hinzugefügt: `gradlew`, `gradlew.bat`,
-     `gradle/wrapper/`),
-   - Compose BOM **2026.06.01** (Compose 1.11.4, Material3 1.4.0),
-     `activity-compose` 1.12.4, `lifecycle-*` 2.10.0, `compileSdk`/`targetSdk` 36.
+## Tests und Verifikation (Stand 25.12.2026)
 
-   Die AAR-Metadaten der AndroidX-Bibliotheken wurden geprüft: Compose 1.11.4
-   braucht `minCompileSdk 35`/AGP 8.6.0, `activity` 1.12.4 braucht
-   `compileSdk 36`/AGP 8.9.1. Neuere Compose-Versionen (1.12.x) verlangen
-   `compileSdk 37` + AGP 9.1 – deshalb bewusst die ältere, dazu passende BOM.
-   Die `plugins {}`-Blöcke stehen ganz oben in beiden `.gradle.kts`-Dateien,
-   und das veraltete `android.kotlinOptions` wurde durch
-   `kotlin { compilerOptions { jvmTarget = 17 } }` ersetzt.
-4. **Spotify-Playlist-Auslesen (ohne API, ohne Premium, kein 100er-Limit):**
-   Die offizielle Web API wurde bewusst **nicht** verwendet: Im Personal-Tier
-   verlangt sie ein Premium-Abo des App-Besitzers (live getestet: Token `200`,
-   Playlist-Endpunkte `403 Active premium subscription required for the owner
-   of the app`). `spotify/SpotifyRepository.kt` liest stattdessen:
-   - `open.spotify.com/embed/playlist/<id>` → `__NEXT_DATA__` mit Playlistname,
-     den ersten ≤100 Tracks (`uri`, `title`, `subtitle`, `duration`) und einem
-     anonymen Access-Token,
-   - `spclient.wg.spotify.com/playlist/v2/playlist/<id>` mit diesem Token →
-     `contents.items[].uri` für **alle** Tracks (live geprüft mit Playlists zu
-     150, 1001 und 1039 Tracks),
-   - `open.spotify.com/embed/track/<id>` → Titel, Interpreten und Dauer für
-     Tracks jenseits der ersten 100, **lazy** erst beim Verarbeiten neuer Songs
-     (bereits gespeicherte Tracks kosten keine Anfrage).
+- `python tools/quality_check.py --mode android`: `:app:assembleDebug`,
+  `:app:testDebugUnitTest`, `:app:lintDebug` offline erfolgreich.
+- Unit-Tests u. a. für Warteschlangenlogik (`QueueLogicTest`),
+  Datencodec (`AppStoreCodecTest`), lokale Bibliothek (`LocalLibraryTest`),
+  Playlist-Link-Parser, Metadaten und Equalizer.
+- Emulator-Prüfung (API 37): Erststart/Home, Audio-Berechtigung, rekursiver
+  Scan, Playlists erstellen/befüllen, Wiedergabe, Warteschlange inkl.
+  Nachfüllen/Einfügen/Entfernen/Umsortieren, fehlende Datei mit automatischem
+  Sprung (auch bei Fehler während der Wiedergabe), Neustart mit automatischem
+  Start des zuletzt gespielten Titels, Mini-Player, SAF-Ordnerwechsel/Reset,
+  Einzel-Song-Suche, Download-Ziel-Dialog und Playlist-Link-Import.
 
-   Fällt die erweiterte Liste aus, wird auf die ersten 100 Embed-Tracks
-   zurückgefallen und das im Status-Log gemeldet. Erkannt werden normale Links,
-   `intl-de`-URLs, `embed`-URLs, `spotify:playlist:`-URIs und nackte IDs;
-   `spotify.link`-Kurzlinks werden nicht aufgelöst.
-5. **yt-dlp zur Laufzeit:** Der Build-Schritt (pip install) ist rein Python.
-   Achtung Laufzeit: Aktuelles yt-dlp (2026.12.12) empfiehlt für **vollständige**
-   YouTube-Unterstützung das Paket `yt-dlp-ejs` plus eine JavaScript-Laufzeit
-   (Deno, Node.js, Bun oder QuickJS). Beides ist hier nicht enthalten; viele
-   Videos funktionieren trotzdem, bei manchen kann die Formatliste eingeschränkt
-   sein oder der Download scheitern. Ein `ffmpeg`-Binary braucht yt-dlp hier
-   nicht (es lädt nur eine Audiospur herunter; konvertiert wird per FFmpegKit).
-   Bei Problemen zuerst `adb logcat` prüfen (yt-dlp/Chaquopy schreiben dorthin).
+## Bekannte Einschränkungen
 
-## Weitere bekannte Einschränkungen (Laufzeit)
+- **YouTube-Bot-Prüfung:** yt-dlp 2026.12.12 kann Downloads mit „Sign in to
+  confirm you're not a bot“ ablehnen (auf dem Emulator beobachtet). Suche und
+  Import-Metadaten funktionieren; Downloads können dadurch fehlschlagen, ohne
+  dass die App abstürzt. Es werden bewusst keine Cookies/Logins aus der App
+  genutzt.
+- **Kein Datenmigrationspfad:** Der neue Datenbestand
+  (`playlist_sync_v2.json`) übernimmt alte Test-Playlists nicht. Eine bereits
+  konfigurierte SAF-Ordner-Einstellung (`root_tree_uri`) bleibt erhalten.
+- **Nur lokale Wiedergabe:** Online-Streams, Radio, Empfehlungen und
+  automatischer Start-Abgleich sind bewusst entfernt.
+- **Undokumentierte Spotify-Webstruktur:** Änderungen an Embed/spclient können
+  Anpassungen in `SpotifyRepository.kt` nötig machen; die App zeigt dann eine
+  verständliche Fehlermeldung.
+- **Formatwechsel:** Bereits heruntergeladene Titel werden bei einem späteren
+  Formatwechsel nicht neu konvertiert; das neue Format gilt für neue Downloads.
+- **Gerätetests:** Der verwaltete Compose-Gerätetest (`--mode ui`) benötigt das
+  passende Systemabbild und bleibt eine gesonderte Prüfung.
 
-- **Undocumented Struktur:** Spotifys HTML-/JSON-Struktur (Embed `__NEXT_DATA__`
-  und `spclient`) kann sich ändern. Dann müssen die Pfade in
-  `spotify/SpotifyRepository.kt` angepasst werden (die App zeigt eine
-  verständliche Fehlermeldung; `python tools/test_playlist.py` prüft die
-  Schnittstellen live).
-- Ein späterer **Formatwechsel** (z. B. MP3 → FLAC) konvertiert bereits
-  heruntergeladene Titel nicht neu; das neue Format greift nur für neue
-  Downloads.
-- Wird eine Playlist auf Spotify **umbenannt**, wird beim Aktualisieren ein
-  neuer Ordner angelegt und die bestehende Zuordnung geht verloren.
-- Der **prozentuale Download-Fortschritt** innerhalb eines Songs wird noch
-  nicht angezeigt; der Balken zeigt die Anzahl abgeschlossener Songs, das Log
-  die Phase je Song (wird gesucht / geladen / konvertiert / fertig /
-  fehlgeschlagen).
-- Bei Fehlern im Konvertierungs-/Schreibpfad können temporäre Dateien in
-  `cacheDir/download_tmp` liegen bleiben.
-- Android 15+ begrenzt `dataSync`-Foreground-Services auf 6 Stunden je 24
-  Stunden – extrem große Playlists (> mehrere hundert Songs) können den Sync
-  daher über mehrere Läufe (Update-Button versucht Fehlendes erneut) verteilen.
-- Der Release-Build (R8) und der Foreground-Service wurden ohne echte
-  Build-/Geräteumgebung erstellt – erster echter Nachweis ist der Build in
-  Android Studio.
+## Sicherheit und Datenschutz
 
-## Bewusste Vereinfachungen (für diese erste Testversion)
+Details: `docs/security-review.md`.
 
-- Kein automatischer Suchtreffer-Vorschau-Dialog: Der wahrscheinlich beste
-  YouTube-Treffer wird automatisch gewählt (Titel-/Dauer-Abgleich, siehe
-  `download/MatchScorer.kt`). Der Matcher wurde live gegen echte YouTube-Suchen
-  getestet (8/8 Tracks korrekt zugeordnet, `tools/test_ytdlp.py`).
-- `applicationId`/`namespace` ist aktuell `com.example.playlistsync` –
-  vor einer Play-Store-Veröffentlichung ändern.
-- Kein separater Einstellungs-Screen: Standardformat (Chips) und Speicherort
-  werden direkt auf dem Hauptscreen gesetzt und gemerkt.
+- Kein Login/Konto/Server, keine Secrets oder API-Keys in der App.
+- Nur HTTPS (`usesCleartextTraffic=false`), kein Backup
+  (`allowBackup=false`, `fullBackupContent=false`), R8 im Release-Build.
+- Keine exportierten Komponenten außer der Launcher-Activity; der
+  Sync-Service ist `exported=false`.
+- Release-Signatur über lokalen Keystore in nicht eingecheckter
+  `local.properties`.
 
-## Sicherheit & Datenschutz
+## Release
 
-Details und Abdeckung: `docs/security-review.md` (Security-Review mit `app-security-review`).
-
-- **Minimale Berechtigungen:** nur `INTERNET`, `FOREGROUND_SERVICE`,
-  `FOREGROUND_SERVICE_DATA_SYNC` und `POST_NOTIFICATIONS` (optional, nur für die
-  Fortschritts-Benachrichtigung).
-- **Keine Geheimnisse in der App:** kein Spotify-Login, keine Client-ID/Secret,
-  kein API-Key. Das anonyme Spotify-Token lebt nur im Speicher.
-- **Nur HTTPS:** `android:usesCleartextTraffic="false"`.
-- **Kein Backup:** `android:allowBackup="false"` + `fullBackupContent="false"` –
-  heruntergeladene Inhalte und Einstellungen wandern nicht in Cloud-Backups.
-- **Keine Logs mit Nutzerdaten**, keine exportierten Komponenten außer der
-  Launcher-Activity (Service `exported=false`).
-- **Release gehärtet:** R8 mit Shrinking/Obfuskation (`isMinifyEnabled = true`,
-  Keep-Regeln für Gson-Modelle in `app/proguard-rules.pro`).
-
-## Prüf-Skripte (ohne Android SDK)
-
-- `python tools/check_deps.py` – alle Gradle-Koordinaten + AAR-Metadaten
-- `python tools/test_playlist.py` – Spotify-Embed/spclient/lazy Track-Metadaten
-- `python tools/verify_ffmpeg.py` – FFmpeg-Codecs + 16-KB-Alignment im AAR
-- `python tools/test_ytdlp.py [playlist_id] [count] [download]` – echte
-  yt-dlp-Suche, Matcher-Bewertung und optional Audio-Download gegen YouTube
+- Version `1.6.0` (`versionCode 8`).
+- GitHub-Release `v1.6.0`, Titel „PlaylistSync v1.6.0“, Assets
+  `app-debug.apk` und `app-release.apk`.
 
 ## Nutzungshinweis
 

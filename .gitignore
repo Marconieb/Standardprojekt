@@ -1,2 +1,9 @@
 # Temporäre Prüfartefakte (Screenshots, Logs) nicht ins Repository
 .test-artifacts/
+# Generierter Code-Graph (Plugin/Abfrage baut ihn bei Bedarf neu)
+tools/code-graph.json
+docs/code-graph.md
+# Lokale Logs und Session-Zusammenfassungen nicht einchecken
+/build.log
+/quality.log
+/opencode_summary.md

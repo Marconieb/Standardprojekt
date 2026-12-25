@@ -36,6 +36,31 @@
 - 8 Skills aus dem Internet (android/skills, chrisbanes/skills) + 4 Projekt-Skills
   (`fast-workflow`, `playlistsync-build-check`, `playlistsync-spotify-embed`, `jarvis-voice`).
 - `.opencode/opencode.json`: Commands `/deps`, `/playlist`, `/verify`, `/talk`.
+- Code-Graph (`tools/code_graph.py`, Skill `code-graph`, Command `/graph`):
+  Stdlib-Index aller Kotlin-/Python-Symbole mit Import-/Referenzkanten;
+  Abfrage liefert Definition, referenzierende Dateien, Tests und Impact in
+  einem Befehl (~0,1 s statt mehrerer grep-/Lese-Runden). Generierte
+  Artefakte `tools/code-graph.json` + `docs/code-graph.md` mitfuehren,
+  `--check` prueft die Frische. Laeuft automatisch mit: Plugin
+  `.opencode/plugins/code-graph-autorebuild.js` baut nach jeder
+  `.kt`/`.py`-Aenderung (edit/write, debounced) neu; AGENTS.md macht den
+  Graphen zum Pflichtstart jeder PlaylistSync-/tools-Aufgabe. Bewusst kein
+  vollwertiger Call-Graph:
+  Referenzen nur fuer distinktive Namen, Reflection/Gson bleibt grep-Sache.
+- Selbstverbesserung der Skills (`skill-improver`, `/skill-retro`):
+  Nach größeren Aufgaben verifizierte Lektionen/Fehlleitungen evidenzbasiert
+  in Skills + Routing-Fälle uebernehmen, geaenderte Skills per
+  `tools/check_skills.py` im Quality-Gate pruefen, jede Aenderung in
+  `tools/skill-improvements.md` loggen. Hoecch. eine Skill- und eine
+  Modellanpassung pro Durchlauf.
+- Modell-Tiers (Diversifizierung gegen Free-Quote): Qualitaet
+  (`build`/`heavy`/`plan`, Default) = `muse-ember-1.1-free`; Tempo/Breite
+  (`runner`/`research`/`skill-probe`/`summarizer`/`general`/`explore`) =
+  `deepseek-v4.1-flash-free`; Sofortantwort (`reviewer`/`jarvis`) =
+  `nemotron-3.5-lightning-free`. Grund (Fallback-Log 25.12.2026): Alle
+  Agenten auf einem Modell = ein Quote-Pool; toter Kettendeintrag
+  `subq-savant-1.4-free` (nicht angeboten) aus globaler Kette entfernt.
+  Benchmark bei Bedarf per `/models` (`tools/benchmark-models.ps1`).
 - Automatischer Modell-Fallback: `mino29/opencode-model-fallback` (OpenCode V2,
   global unter `~/.config/opencode/plugins/`), Chain aller 10 kostenlosen
   `opencode/*`-Modelle in `~/.config/opencode/model-fallback.json`. Deckt auch
@@ -178,3 +203,73 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    `PlaylistSync/app/build.gradle.kts` wird dabei erhöht (`versionName 1.5.0`,
    `versionCode 6`). Release-Signatur kommt aus der lokalen, nicht
    eingecheckten `local.properties` (Keystore außerhalb des Repos).
+
+## Runde 3: v1.6.0 Offline-Player, Warteschlange, editierbare Playlists (25.12.2026)
+
+1. **Offline-only Neuaufbau:** Die App ist jetzt ein lokaler Musikplayer und
+   Begleiter für Spotify/Deezer. Entfernt wurden Online-Wiedergabe,
+   Webplayer, Online-Vorschläge/Empfehlungen, Radio/Autoplay, Hörverlauf-
+   Empfehlungen und der automatische Playlist-Abgleich beim App-Start.
+   Erhalten bleiben die Einzel-Song-Suche über yt-dlp, der manuelle
+   Einzel-Song-Download mit Playlist-Ziel und der Playlist-Link-Import
+   (Spotify/Deezer) mit automatischem Download aller Titel. Importierte
+   Playlists lassen sich weiterhin nur manuell mit ihrer Quelle abgleichen;
+   lokal hinzugefügte Titel bleiben dabei unangetastet.
+2. **Datenschicht neu:** Persistenz liegt in `filesDir/playlist_sync_v2.json`
+   (atomar über Temp-Datei + Umbenennen, threadsicher, reiner Kotlin-Codec
+   `AppStoreCodec`/`AppDataOps`). Modell: `Playlist` mit stabiler ID und
+   geordneten `Track`-Einträgen, `Track` referenziert die Audiodatei relativ
+   im Musikordner (`filename`), `TrackMeta`-Cache und `LastPlayed`
+   (Kontext-ID, Titel, Interpret, Cover, Zeitpunkt). Eine Datei kann in
+   beliebig vielen Playlists vorkommen. Alte Test-Playlists aus dem früheren
+   Format werden nicht migriert; die frühere SAF-Ordner-Einstellung
+   `root_tree_uri` in `playlist_sync_prefs` bleibt dagegen erhalten.
+3. **Musikordner:** Standard ist fest `/storage/emulated/0/Music/PlaylistSync`
+   ohne Start-Dialog. Gelesen wird per MediaStore plus Dateisystem-Fallback
+   für Unterordner; geschrieben wird über MediaStore. Dafür fragt die App
+   `READ_MEDIA_AUDIO` (Android 13+) bzw. `READ_EXTERNAL_STORAGE` (Android
+   10–12) nur bei Bedarf ab. Ein alter oder in den Einstellungen per SAF
+   gewählter Ordner bleibt aktiv; Wechsel/Reset scannen sofort neu, erhalten
+   Playlists und überspringen fehlende Dateien. Scan umfasst Unterordner und
+   MP3, WAV, FLAC, M4A, AAC, OGG, Opus, WebM.
+4. **Warteschlange & Startverhalten:** Reine, testbare Logik in
+   `player/QueueLogic.kt` (`QueueSetup`, `QueueEdit`, `initialQueue`,
+   `queueFromIndex`, `refill`, `shouldRefill`, `insert`/`move`/`remove`).
+   Start mit aktuellem/zuletzt gespieltem Titel + bis zu 10 folgenden Titeln
+   des Wiedergabekontexts; Nachfüllen in 10er-Blöcken, sobald höchstens 3
+   Titel bevorstehen. Drag & Drop am gemeinsamen `ReorderHandle`, X entfernt,
+   „+“ fügt lokale Titel/Downloads an gewählter Position ein. Änderungen
+   leben nur im Speicher der Sitzung, verändern keine Playlists und werden
+   beim Neustart verworfen. Beim App-Start wird die Warteschlange aus dem
+   zuletzt gespielten Playlist-Kontext neu aufgebaut und der letzte Titel
+   automatisch gestartet.
+5. **Player und UI:** `PlaybackController` spielt nur lokale Dateien über
+   Media3; die Warteschlangen-Ansicht liegt als Inhaltsseite in `AppRoot`
+   (Kopfzeile, Mini-Player, Bottom-Navigation bleiben sichtbar). Der
+   Mini-Player ist überall außer im Vollbild-Player sichtbar und öffnet von
+   der Warteschlange aus den Player. Fehlende Dateien werden sowohl beim
+   Laden als auch über `Player.Listener.onPlayerError` während der Wiedergabe
+   erkannt: kurze Meldung und automatischer Sprung zum nächsten Titel. Geteilte
+   Playlist-Links öffnen die Suche/Import-Ansicht und schließen Player,
+   Warteschlange und Detailansicht.
+6. **Verifikation:** `python tools/quality_check.py --mode android` bestand
+   mit `:app:assembleDebug`, `:app:testDebugUnitTest` und `:app:lintDebug`
+   (offline); `--mode quick` bestand ebenfalls. Neue/angepasste Tests:
+   `QueueLogicTest`, `AppStoreCodecTest`, `LocalLibraryTest`,
+   `HomeFeedScreenTest` sowie bestehende Parser-/Metadaten-/Equalizer-Tests.
+   Manuell auf Emulator (API 37) geprüft: Erststart/Home, Audio-Berechtigung,
+   rekursiver Scan, Playlist-Erstellung/-Befüllung, Wiedergabe, Warteschlange
+   (Nachfüllen, Einfügen, Entfernen, Umsortieren), fehlende Datei mit
+   automatischem Sprung (inkl. Fehler während der Wiedergabe), Neustart mit
+   automatischem Start des zuletzt gespielten Titels, Mini-Player-Sichtbarkeit,
+   SAF-Ordnerwechsel/Reset, Einzel-Song-Suche, Download-Ziel-Dialog und
+   Playlist-Link-Import.
+7. **Bekannte externe Einschränkung:** yt-dlp 2026.12.12 wird von YouTube auf
+   dem Emulator teilweise mit „Sign in to confirm you're not a bot“ blockiert.
+   Einzeldownloads können deshalb fehlschlagen; Suche, Import-Metadaten und
+   Oberfläche funktionieren, die App stürzt nicht ab. Bewusst keine
+   Cookie-/Login-Umgehung in der App.
+8. **Release:** Version `1.6.0` (`versionCode 8`). GitHub-Release `v1.6.0`
+   mit Titel „PlaylistSync v1.6.0“ und Assets `app-debug.apk` sowie
+   `app-release.apk`; die Release-APK wird vor Upload auf dem Emulator
+   geprüft.

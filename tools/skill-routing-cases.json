@@ -8,5 +8,16 @@
   {"task":"Untersuche, wem der Compose-Bildschirm seinen State übergeben sollte und wie einmalige Ereignisse behandelt werden.","expectedAny":["compose-state-and-effects"]},
   {"task":"Beantworte eine Frage zu einer dokumentierten Projektentscheidung anhand der gepflegten Wissensübersicht und überprüfe die Originalquelle.","expectedAny":["llm-wiki"]},
   {"task":"Plane eine größere neue Funktion mit unklaren Anforderungen und nachvollziehbaren Akzeptanzkriterien.","expectedAny":["gstack-spec","to-plan","gstack-plan-eng-review"]},
-  {"task":"Plane eine Änderung am Lesen öffentlicher Playlist-Metadaten für Listen mit mehr als hundert Einträgen.","expectedAny":["playlistsync-spotify-embed"]}
+  {"task":"Plane eine Änderung am Lesen öffentlicher Playlist-Metadaten für Listen mit mehr als hundert Einträgen.","expectedAny":["playlistsync-spotify-embed"]},
+  {"task":"Finde heraus, welche Dateien PlaybackController nutzen und was eine Änderung an StorageManager alles betrifft, ohne das ganze Projekt zu durchsuchen.","expectedAny":["code-graph"]},
+  {"task":"Verbessere die Skills anhand der letzten Routing-Läufe und prüfe, ob die Modellauswahl noch passt.","expectedAny":["skill-improver"]},
+  {"task":"Prüfe die App auf ANR-Risiken beim Sync-Start und werte einen ANR-Stackdump aus.","expectedAny":["anr-audit-and-fix"]},
+  {"task":"Prüfe unsere App auf Sicherheitslücken und schlage konkrete Korrekturen vor.","expectedAny":["app-security-review"]},
+  {"task":"Öffne die Projektwebseite im Browser, prüfe das responsive Verhalten und mache Screenshots zur Verifikation.","expectedAny":["agent-browser-workflow"]},
+  {"task":"Steuere die installierte Desktop-Anwendung über die UI, um einen Ablauf zu prüfen.","expectedAny":["agent-desktop-workflow"]},
+  {"task":"Plane eine sanfte Ein- und Ausblend-Animation, wenn der Player-Bildschirm wechselt.","expectedAny":["compose-animations"]},
+  {"task":"Untersuche, ob der Sync-Start einen Coroutine-Scope ohne Lebenszyklusbindung erzeugt und ob der StateFlow korrekt geteilt wird.","expectedAny":["kotlin-concurrency-and-flow"]},
+  {"task":"Entwirf die API für eine neue Extension-Funktion und prüfe, ob ein Value-Type dafür sinnvoll ist.","expectedAny":["kotlin-api-design"]},
+  {"task":"Wir bauen die App lokal mit Gradle; welches JDK brauchen wir und wie automatisieren wir den Emulator-Boot ohne Fenster?","expectedAny":["android-dev-lessons"]},
+  {"task":"Kleine Routine-Aufgabe: Erhöhe nur die Versionsnummer und wähle die schnellste passende Prüfung dafür.","expectedAny":["fast-workflow"]}
 ]

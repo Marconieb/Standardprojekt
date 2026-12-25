@@ -1,6 +1,6 @@
 ---
 name: Android Dev Lessons
-description: Use for any Android work in this workspace (PlaylistSync and future apps). Hard-won, verified lessons about building, emulator testing, adb automation, encoding pitfalls and Compose/Material details - read before starting an Android task.
+description: Use for any Android work in this workspace (PlaylistSync and future apps). Hard-won, verified lessons about building, emulator testing, adb automation, encoding pitfalls and Compose/Material details - read before starting an Android task. Environment/toolchain lessons only; locating code goes through code-graph first.
 ---
 
 # Android Dev Lessons (PlaylistSync, December 2026)
@@ -30,6 +30,8 @@ Alle Punkte hier wurden in echter Arbeit verifiziert - nicht aus dem Internet ab
 - Heredoc `@'...'@ | python -` uebertraegt Umlaute unzuverlaessig: in Vergleichsstrings ASCII verwenden (`t.endswith("ffnen")`) oder Skripte in UTF-8-Dateien schreiben.
 
 ## Tooling gotchas
+
+- Code-Graph zuerst: `python tools/code_graph.py <Symbol>` liefert Definition, referenzierende Dateien, Tests und Impact in ~0,1 s (Skill `code-graph`). Vor Aenderungen an `StorageManager`/`PlaybackController`/Model-Typen `--impact` laufen lassen. Nach neuen/umbenannten `.kt`-Dateien neu bauen (`--check` prueft Frische). Blind: Reflection/Gson/Dynamic-Lookup - da greppen.
 
 - `gh release upload ... --clobber` fails in some versions; reliable path: read release JSON via `gh api repos/<o>/<r>/releases/tags/<tag>`, DELETE each asset by id, then `gh release upload <tag> <file>` (one file per call).
 - `winget` package IDs verified live: `EclipseAdoptium.Temurin.17.JDK`, `Google.AndroidStudio`, `GitHub.cli`.

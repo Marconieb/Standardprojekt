@@ -1,14 +1,13 @@
 package com.example.playlistsync.model
 
 /**
- * Erkannte Playlist-URL (Spotify oder Deezer), z. B. aus dem Suchfeld.
+ * Erkannte Playlist-URL (Spotify oder Deezer).
  */
 data class PlaylistLink(val source: String, val playlistId: String)
 
 /**
- * Erkennt oeffentliche Playlist-Links. Die Extraktion ist absichtlich von der
- * Netzwerk-Quelle getrennt, damit die Suche Links vor dem Suchstart erkennen
- * und direkt die Playlist oeffnen kann.
+ * Erkennt oeffentliche Playlist-Links. Playlists gelangen ausschliesslich
+ * ueber einen eingefuegten Link in die App - nie ueber eine Online-Suche.
  */
 object PlaylistLinkParser {
 
@@ -31,30 +30,3 @@ object PlaylistLinkParser {
 
     fun isPlaylistLink(input: String): Boolean = parse(input) != null
 }
-
-/** Anzeigbare Metadaten eines Online-Suchergebnisses. */
-data class RemotePlaylistSummary(
-    val id: String,
-    val name: String,
-    val source: String,
-    val coverUrl: String? = null,
-    val trackCount: Int = 0,
-    val creator: String? = null
-)
-
-data class ArtistResult(
-    val id: String,
-    val name: String,
-    val pictureUrl: String? = null
-)
-
-/** Empfohlener Titel aus einer oeffentlichen Metadatenquelle (z. B. Deezer). */
-data class RecommendedTrack(
-    val title: String,
-    val artist: String,
-    val durationMs: Long = 0L,
-    val coverUrl: String? = null,
-    val deezerId: String? = null,
-    /** YouTube-Video-ID, falls die Empfehlung direkt daraus stammt. */
-    val videoId: String? = null
-)

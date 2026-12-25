@@ -62,10 +62,10 @@ class MainActivity : ComponentActivity() {
         sharedLink.value = extractSharedLink(intent)
     }
 
-    /** Holt den Spotify-Link aus geteiltem Text (z. B. "https://open.spotify.com/playlist/..."). */
+    /** Holt einen geteilten Link (z. B. Spotify-/Deezer-Playlist) aus ACTION_SEND. */
     private fun extractSharedLink(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return null
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim() ?: return null
-        return Regex("""https?://open\.spotify\.com/\S+""").find(text)?.value ?: text.takeIf { it.isNotEmpty() }
+        return Regex("""https?://\S+""").find(text)?.value ?: text.takeIf { it.isNotEmpty() }
     }
 }

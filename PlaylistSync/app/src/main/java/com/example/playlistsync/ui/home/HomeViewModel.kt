@@ -1,4 +1,4 @@
-package com.example.playlistsync.ui.home
+﻿package com.example.playlistsync.ui.home
 
 import android.app.Application
 import android.content.Context
@@ -9,32 +9,28 @@ import com.example.playlistsync.PlaylistSyncApp
 import com.example.playlistsync.deezer.DeezerRepository
 import com.example.playlistsync.download.MatchScorer
 import com.example.playlistsync.download.YtDlpBridge
+import com.example.playlistsync.storage.AppDataOps
 import com.example.playlistsync.model.AudioFormat
-import com.example.playlistsync.model.IndexedTrack
-import com.example.playlistsync.model.LocalPlaylistSummary
-import com.example.playlistsync.model.PlaylistLink
+import com.example.playlistsync.model.LastPlayed
+import com.example.playlistsync.model.LibraryTrack
+import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.model.PlaylistLinkParser
 import com.example.playlistsync.model.PlaylistSource
-import com.example.playlistsync.model.RecommendationFilter
-import com.example.playlistsync.model.RecommendedTrack
-import com.example.playlistsync.model.RemotePlaylistSummary
 import com.example.playlistsync.model.SyncEvent
-import com.example.playlistsync.model.TrackMetadata
+import com.example.playlistsync.model.Track
 import com.example.playlistsync.player.AudioFx
-import com.example.playlistsync.player.ListeningHistory
 import com.example.playlistsync.player.PlaybackController
 import com.example.playlistsync.player.PlaybackState
-import com.example.playlistsync.player.RadioRecommender
-import com.example.playlistsync.player.toIndexedTrack
 import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.AppPlaylistStore
+import com.example.playlistsync.storage.LocalLibrary
 import com.example.playlistsync.storage.StorageManager
 import com.example.playlistsync.sync.PlaylistSyncManager
 import com.example.playlistsync.sync.SyncForegroundService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,9 +48,8 @@ private const val KEY_EQ_ENABLED = "eq_enabled"
 private const val KEY_EQ_PRESET = "eq_preset"
 private const val KEY_EQ_BASS = "eq_bass"
 private const val KEY_EQ_BANDS = "eq_bands"
-private const val KEY_STORAGE_FOLDER = "storage_folder"
 
-// Entfernte Konto-/Login-Schluessel: werden beim Start einmalig bereinigt.
+// Legacy-Schluessel frueherer Versionen (Konto/Login) werden beim Start entfernt.
 private const val LEGACY_PROFILE_EMAIL = "profile_email"
 private const val LEGACY_PROFILE_PICTURE = "profile_picture"
 private const val LEGACY_ACCOUNT_EMAIL = "account_email"
@@ -62,101 +57,81 @@ private const val LEGACY_ACCOUNT_SALT = "account_salt"
 private const val LEGACY_ACCOUNT_HASH = "account_hash"
 private const val LEGACY_LAST_LINK = "last_link"
 
-/** Detail-Ansicht einer bereits heruntergeladenen Playlist (Screen 3). */
-data class PlaylistDetailState(
-    val folderName: String,
-    val name: String,
-    val spotifyPlaylistId: String,
-    val lastSynced: String,
-    val tracks: List<IndexedTrack>,
-    /** IDs der aktuellen Spotify-Playlist; null = noch nicht geladen oder Fehler. */
-    val remoteIds: Set<String>? = null,
-    val isLoadingRemote: Boolean = false,
-    val remoteError: String? = null,
-    val source: String = "spotify",
-    val coverUrl: String? = null
-)
-
-/** Bottom-Navigation und Menue-Seiten der App (Spotify-Stil). */
+/** Bottom-Navigation und Menue-Seiten der App. */
 enum class AppTab(val label: String) {
     START("Home"),
     SEARCH("Suche"),
-    LIBRARY("Bibliothek"),
+    LIBRARY("Playlists"),
     PROFILE("Profil"),
     SETTINGS("Einstellungen")
 }
 
 data class HomeUiState(
     val selectedFormat: AudioFormat = AudioFormat.MP3,
-    val hasStorageFolder: Boolean = false,
-    val storageFolder: String? = null,
-    val localPlaylists: List<LocalPlaylistSummary> = emptyList(),
-    val playlistFilter: String = "",
+    val storageFolder: String = "",
+    val storageIsCustom: Boolean = false,
+    val hasStorageFolder: Boolean = true,
+    val playlists: List<Playlist> = emptyList(),
+    val localTracks: List<LibraryTrack> = emptyList(),
+    val lastPlayed: LastPlayed? = null,
+    val isScanning: Boolean = false,
+    val scanMessage: String? = null,
+    val scannedAt: Long = 0L,
     val tab: AppTab = AppTab.START,
     val showPlayer: Boolean = false,
+    val showQueue: Boolean = false,
+    val detailPlaylistId: String? = null,
     val isBusy: Boolean = false,
     val progressCurrent: Int = 0,
     val progressTotal: Int = 0,
     val currentSong: String? = null,
     val statusLines: List<String> = emptyList(),
     val errorMessage: String? = null,
-    val detailPlaylist: PlaylistDetailState? = null,
-    // Lokales Profil: nur ein Anzeigename, kein Konto/Login.
+    val transientMessage: String? = null,
     val profileName: String? = null,
     val profileError: String? = null,
-    /** Ueberblendung zwischen Songs in Sekunden. */
     val fadeSeconds: Int = 3,
     val fadeEnabled: Boolean = true,
-    // Online-Suche (Songs, Playlists, Bands) und Playlist-Link-Import
     val songQuery: String = "",
     val searchResults: List<MatchScorer.Candidate> = emptyList(),
-    val searchPlaylists: List<RemotePlaylistSummary> = emptyList(),
     val isSearching: Boolean = false,
     val searchHistory: List<String> = emptyList(),
-    /** Filter fuer die Online-Suche: 0=Alle, 1=Songs, 2=Playlists, 3=Bands. */
-    val searchFilter: Int = 0,
-    /** Aus Suchtreffern/Deezer extrahierte Interpreten/Bands. */
-    val searchArtists: List<String> = emptyList(),
-    /** Ausklappbare Status-/Log-Liste (standardmaessig versteckt). */
-    val showStatusPanel: Boolean = false,
-    /** Online-Wiedergabe aktiv (Radio/Vorschlaege) oder Offline-Modus. */
-    val onlineMode: Boolean = true,
-    /** Geschmacksnahe Online-Vorschlaege fuer die Startseite. */
-    val homeSuggestions: List<RecommendedTrack> = emptyList(),
-    val isLoadingSuggestions: Boolean = false
-)
+    val searchMessage: String? = null
+) {
+    /** Aktuell geöffnete Playlist (Detail-Overlay), abgeleitet aus [detailPlaylistId]. */
+    val detailPlaylist: Playlist?
+        get() = detailPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } }
+}
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app: Application get() = getApplication()
 
     private val _uiState = MutableStateFlow(
         HomeUiState(
             selectedFormat = loadDefaultFormat(),
-            profileName = prefs().getString(KEY_PROFILE_NAME, null)
+            profileName = prefs().getString(KEY_PROFILE_NAME, null),
+            storageFolder = StorageManager.currentFolderDisplayPath(application),
+            storageIsCustom = StorageManager.hasCustomFolder(application)
         )
     )
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
-
-    /** Laufender Sync (Download oder Einzel-Retry) - Grundlage fuer Abbrechen. */
-    private var syncJob: Job? = null
 
     /** Zentraler Player aus der Application - ueberlebt Screen-Wechsel. */
     val playback: PlaybackController = (application as PlaylistSyncApp).playback
     val playbackState: StateFlow<PlaybackState> = playback.state
 
-    /** Schuetzt vor parallelen Radio-Wellen-Ladevorgaengen. */
-    private var isLoadingNextWave = false
-
-    /** Aufeinanderfolgende fehlgeschlagene Online-Streams (fuer Fallback). */
-    private var onlineFailureStreak = 0
-
-    /** Generation fuer Online-Startwuensche: schnelle Mehrfachklicks brechen aeltere ab. */
-    private var playRequestGeneration = 0
+    private var syncJob: Job? = null
+    private var scanJob: Job? = null
+    private var transientJob: Job? = null
+    private var syncCancelled = false
 
     init {
         // Gespeicherte Audio-Einstellungen anwenden.
         val fadeEnabled = prefs().getBoolean(KEY_FADE_ENABLED, true)
         val fade = prefs().getInt(KEY_FADE_SECONDS, 3).coerceIn(0, 10)
         playback.setFadeSeconds(if (fadeEnabled) fade else 0)
+        _uiState.update { it.copy(fadeSeconds = fade, fadeEnabled = fadeEnabled) }
 
         // Konto-/Login-Reste aus frueheren Versionen entfernen (private App).
         prefs().edit()
@@ -179,171 +154,689 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             savedBandLevels = savedBands
         )
 
-        // Automatischer App-Musikordner; in Einstellungen aenderbar.
-        val storedFolder = prefs().getString(KEY_STORAGE_FOLDER, null)
-            ?: StorageManager.defaultMusicFolderPath(application)
+        playback.onTrackPlaybackStarted = { track, contextId ->
+            persistLastPlayed(track, contextId)
+        }
+        playback.onTrackMissing = { track ->
+            val name = track.title.ifBlank { track.filename.substringAfterLast('/') }
+                .ifBlank { "Unbekannter Titel" }
+            showTransient("Datei fehlt: $name – nächster Titel wird gespielt.")
+        }
+
+        restorePlaylistsAndLastPlayed()
+        scanLibrary()
+    }
+
+    // --- Persistenz / App-Start -------------------------------------------------
+
+    private fun restorePlaylistsAndLastPlayed() {
+        viewModelScope.launch {
+            val data = withContext(Dispatchers.IO) { AppPlaylistStore.load(app) }
+            _uiState.update { it.copy(playlists = data.playlists, lastPlayed = data.lastPlayed) }
+            val last = data.lastPlayed ?: return@launch
+            if (last.trackId.isBlank()) return@launch
+            val contextPlaylist = data.playlists.firstOrNull { it.id == last.contextId }
+            val contextTracks = contextPlaylist?.tracks.orEmpty()
+            val lastTrack = contextTracks.firstOrNull { it.id == last.trackId || it.filename == last.trackId }
+                ?: data.playlists.asSequence()
+                    .flatMap { it.tracks.asSequence() }
+                    .firstOrNull { it.id == last.trackId || it.filename == last.trackId }
+                ?: Track(
+                    id = last.trackId,
+                    title = last.title,
+                    artist = last.artist,
+                    filename = last.trackId,
+                    coverUrl = last.coverUrl
+                )
+            // Warteschlange wird beim Start komplett neu aus der zuletzt
+            // gespielten Playlist aufgebaut; der letzte Titel startet automatisch.
+            playback.restoreAndPlay(last.contextId, contextTracks, lastTrack)
+        }
+    }
+
+    /** Startet den zuletzt gehörten Titel erneut (z. B. über die Home-Karte). */
+    fun playLastPlayed() {
+        val last = _uiState.value.lastPlayed ?: return
+        viewModelScope.launch {
+            val data = withContext(Dispatchers.IO) { AppPlaylistStore.load(app) }
+            val contextPlaylist = data.playlists.firstOrNull { it.id == last.contextId }
+            val contextTracks = contextPlaylist?.tracks.orEmpty()
+            val lastTrack = contextTracks.firstOrNull { it.id == last.trackId || it.filename == last.trackId }
+                ?: data.playlists.asSequence()
+                    .flatMap { it.tracks.asSequence() }
+                    .firstOrNull { it.id == last.trackId || it.filename == last.trackId }
+                ?: Track(
+                    id = last.trackId,
+                    title = last.title,
+                    artist = last.artist,
+                    filename = last.trackId,
+                    coverUrl = last.coverUrl
+                )
+            playback.restoreAndPlay(last.contextId, contextTracks, lastTrack)
+            _uiState.update { it.copy(showPlayer = true, showQueue = false, errorMessage = null) }
+        }
+    }
+
+    private fun persistLastPlayed(track: Track, contextId: String) {
+        val trackId = track.id.ifBlank { track.filename }
+        if (trackId.isBlank()) return
+        val resolvedContext = contextId.ifBlank { _uiState.value.lastPlayed?.contextId.orEmpty() }
+        val last = LastPlayed(
+            contextId = resolvedContext,
+            trackId = trackId,
+            title = track.title,
+            artist = track.artist,
+            coverUrl = track.coverUrl,
+            updatedAt = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(lastPlayed = last) }
+        viewModelScope.launch(Dispatchers.IO) {
+            AppPlaylistStore.setLastPlayed(app, last)
+        }
+    }
+
+    private suspend fun reloadPlaylists() {
+        val data = withContext(Dispatchers.IO) { AppPlaylistStore.load(app) }
         _uiState.update {
             it.copy(
-                fadeSeconds = fade,
-                fadeEnabled = fadeEnabled,
-                hasStorageFolder = true,
-                storageFolder = storedFolder
+                playlists = data.playlists,
+                lastPlayed = data.lastPlayed ?: it.lastPlayed
             )
         }
-
-        playback.onOnlineQueueEnd = { loadNextRadioWave() }
-        playback.onOnlineStreamFailed = { handleOnlineStreamFailed() }
-        playback.onOnlineTrackStarted = { onlineFailureStreak = 0 }
-        playback.onLocalTrackMissing = { track -> onLocalTrackMissing(track) }
-
-        refreshLocalPlaylists()
-        loadHomeSuggestions()
     }
 
-    /** Prueft, ob eine Internetverbindung verfuegbar ist. */
-    private fun hasInternet(): Boolean {
-        val cm = getApplication<Application>()
-            .getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    // --- Online-Radio / Vorschlaege -------------------------------------------
-
-    /**
-     * Ende der Online-Queue: naechste Welle passend zum zuletzt gehoerten Titel
-     * und zur Hoer-Historie laden (statt immer derselben Charts).
-     */
-    private fun loadNextRadioWave() {
-        if (isLoadingNextWave) return
-        if (!hasInternet()) {
-            fallbackToOffline("Keine Internetverbindung")
-            return
-        }
-        val stateNow = playback.state.value
-        val last = stateNow.queue.getOrNull(stateNow.queueIndex) ?: stateNow.track ?: return
-        val generation = playRequestGeneration
-        val seedId = last.spotifyTrackId
-        isLoadingNextWave = true
-        viewModelScope.launch {
-            try {
-                val recommendations = runCatching {
-                    RadioRecommender.recommendationsForSeed(
-                        title = last.title,
-                        artist = last.artist,
-                        videoId = last.youtubeId,
-                        count = 8
-                    )
-                }.getOrDefault(emptyList())
-                if (generation != playRequestGeneration) return@launch
-                val current = playback.state.value
-                // Abbrechen, wenn der Nutzer inzwischen etwas anderes gestartet/gestoppt hat.
-                if (current.folderName != "online" || current.track?.spotifyTrackId != seedId) {
-                    return@launch
+    private fun scanLibrary() {
+        if (scanJob?.isActive == true) return
+        scanJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isScanning = true,
+                    scanMessage = "Musikordner wird gescannt...",
+                    storageFolder = StorageManager.currentFolderDisplayPath(app),
+                    storageIsCustom = StorageManager.hasCustomFolder(app)
+                )
+            }
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val scan = StorageManager.scanAudioFiles(app)
+                    val meta = AppPlaylistStore.load(app).trackMeta
+                    val tracks = scan.files.map { LocalLibrary.buildTrack(it, meta) }
+                    scan to tracks
+                }.getOrElse { error ->
+                    StorageManager.ScanOutcome(emptyList(), error.message ?: "Scan fehlgeschlagen.") to
+                        emptyList<LibraryTrack>()
                 }
-                if (recommendations.isEmpty()) {
-                    fallbackToOffline("Keine passenden neuen Titel gefunden")
-                    return@launch
-                }
-                val tracks = recommendations.mapIndexed { index, rec -> rec.toIndexedTrack(index) }
-                onlineFailureStreak = 0
-                playback.playOnlineQueue(tracks, 0)
-                _uiState.update { it.copy(showPlayer = true, onlineMode = true) }
-            } finally {
-                isLoadingNextWave = false
+            }
+            val (scan, tracks) = outcome
+            _uiState.update {
+                it.copy(
+                    localTracks = tracks,
+                    isScanning = false,
+                    scannedAt = System.currentTimeMillis(),
+                    scanMessage = scan.error ?: "${tracks.size} Songs im Musikordner gefunden",
+                    storageFolder = StorageManager.currentFolderDisplayPath(app),
+                    storageIsCustom = StorageManager.hasCustomFolder(app)
+                )
             }
         }
     }
 
-    /** Ein Online-Stream war nicht aufloesbar: naechsten Titel versuchen, sonst offline. */
-    private fun handleOnlineStreamFailed() {
-        val s = playback.state.value
-        if (onlineFailureStreak < 2 && s.queueIndex + 1 < s.queue.size) {
-            onlineFailureStreak++
-            appendLine("Online-Titel nicht verfuegbar - naechster Titel wird versucht.")
-            playback.next()
-        } else {
-            onlineFailureStreak = 0
-            fallbackToOffline("Online-Wiedergabe nicht moeglich")
+    // --- Musikordner ------------------------------------------------------------
+
+    fun onStorageFolderPicked(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { StorageManager.setCustomFolder(app, uri) }
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        storageFolder = StorageManager.currentFolderDisplayPath(app),
+                        storageIsCustom = true,
+                        errorMessage = null
+                    )
+                }
+                // Playlists bleiben erhalten; der neue Ordner wird sofort gescannt.
+                showTransient("Musikordner geändert – Playlists bleiben erhalten.")
+                scanLibrary()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "Ordner konnte nicht übernommen werden: " +
+                            (result.exceptionOrNull()?.message ?: "Berechtigung fehlt.")
+                    )
+                }
+            }
         }
     }
 
-    /** Kein Netz oder Stream fehlgeschlagen: automatisch auf lokale Songs wechseln. */
-    private fun fallbackToOffline(reason: String) {
-        val local = _uiState.value.localPlaylists.firstOrNull { it.trackCount > 0 }
-        if (local == null) {
-            playback.stop()
+    fun onResetStorageFolder() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { StorageManager.clearCustomFolder(app) }
             _uiState.update {
                 it.copy(
-                    showPlayer = false,
-                    onlineMode = false,
-                    errorMessage = "$reason. Keine lokalen Songs vorhanden - " +
-                        "lade zuerst in der Suche eine Playlist."
+                    storageFolder = StorageManager.currentFolderDisplayPath(app),
+                    storageIsCustom = false,
+                    errorMessage = null
+                )
+            }
+            showTransient("Standardordner Music/PlaylistSync aktiv.")
+            scanLibrary()
+        }
+    }
+
+    fun onRescanClicked() {
+        scanLibrary()
+    }
+
+    /** Wird gerufen, wenn der Audiodatei-Zugriff fuer den Standardordner verweigert wurde. */
+    fun onAudioPermissionDenied() {
+        _uiState.update {
+            it.copy(
+                isScanning = false,
+                scanMessage = "Audiodatei-Zugriff verweigert – Standardordner kann nicht gelesen werden.",
+                scannedAt = System.currentTimeMillis()
+            )
+        }
+        showTransient("Ohne Audiodatei-Zugriff können Songs im Musikordner nicht gefunden werden.")
+    }
+
+    /** Nach erteiltem Audiodatei-Zugriff (Compose-Permission-Dialog) neu scannen. */
+    fun onAudioPermissionGranted() {
+        _uiState.update { it.copy(scanMessage = null) }
+        scanLibrary()
+    }
+
+    fun onDismissError() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun onDismissSearchMessage() {
+        _uiState.update { it.copy(searchMessage = null) }
+    }
+
+    // --- Playlist-Verwaltung ----------------------------------------------------
+
+    fun createPlaylist(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            showTransient("Bitte einen Playlist-Namen eingeben.")
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { AppPlaylistStore.createPlaylist(app, trimmed) }
+            reloadPlaylists()
+            showTransient("Playlist „$trimmed“ erstellt.")
+        }
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            showTransient("Bitte einen Playlist-Namen eingeben.")
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { AppPlaylistStore.renamePlaylist(app, playlistId, trimmed) }
+            reloadPlaylists()
+            showTransient("Playlist umbenannt.")
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        if (_uiState.value.isBusy) {
+            showTransient("Bitte warten – ein Download läuft noch.")
+            return
+        }
+        val name = _uiState.value.playlists.firstOrNull { it.id == playlistId }?.name
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { AppPlaylistStore.deletePlaylist(app, playlistId) }
+            _uiState.update {
+                it.copy(detailPlaylistId = if (it.detailPlaylistId == playlistId) null else it.detailPlaylistId)
+            }
+            reloadPlaylists()
+            showTransient(if (name != null) "Playlist „$name“ gelöscht." else "Playlist gelöscht.")
+        }
+    }
+
+    fun openPlaylist(playlistId: String) {
+        _uiState.update {
+            it.copy(detailPlaylistId = playlistId, tab = AppTab.LIBRARY, showQueue = false)
+        }
+    }
+
+    fun closeDetail() {
+        _uiState.update { it.copy(detailPlaylistId = null) }
+    }
+
+    fun addLocalTrackToPlaylist(playlistId: String, filename: String) {
+        val libraryTrack = _uiState.value.localTracks.firstOrNull { it.filename == filename }
+            ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                AppPlaylistStore.addTracks(app, playlistId, listOf(libraryTrack.toTrack()))
+            }
+            reloadPlaylists()
+            showTransient("„${libraryTrack.title}“ zur Playlist hinzugefügt.")
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, index: Int) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                AppPlaylistStore.removeTrackAt(app, playlistId, index)
+            }
+            reloadPlaylists()
+        }
+    }
+
+    fun moveTrackInPlaylist(playlistId: String, from: Int, to: Int) {
+        val playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        if (from !in playlist.tracks.indices) return
+        val target = to.coerceIn(0, playlist.tracks.lastIndex)
+        if (from == target) return
+        // Optimistisch aktualisieren, damit Drag & Drop sofort reagiert.
+        val moved = AppDataOps.moveItem(playlist.tracks, from, target)
+        _uiState.update { state ->
+            state.copy(
+                playlists = state.playlists.map {
+                    if (it.id == playlistId) it.copy(tracks = moved) else it
+                }
+            )
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                AppPlaylistStore.moveTrack(app, playlistId, from, target)
+            }
+            reloadPlaylists()
+        }
+    }
+
+    fun playPlaylistTrack(playlistId: String, index: Int) {
+        val playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        if (playlist.tracks.isEmpty() || index !in playlist.tracks.indices) {
+            showTransient("Diese Playlist enthält noch keine Songs.")
+            return
+        }
+        playback.playFromPlaylist(playlistId, playlist.tracks, index)
+        _uiState.update {
+            it.copy(showPlayer = true, showQueue = false, errorMessage = null)
+        }
+    }
+
+    // --- Player / Warteschlange -------------------------------------------------
+
+    fun onShowPlayer(show: Boolean) {
+        if (show && playback.state.value.track == null) return
+        _uiState.update {
+            it.copy(
+                showPlayer = show,
+                showQueue = if (show) false else it.showQueue
+            )
+        }
+    }
+
+    fun onOpenQueue() {
+        if (playback.state.value.queue.isEmpty()) {
+            showTransient("Die Warteschlange ist leer.")
+            return
+        }
+        _uiState.update { it.copy(showQueue = true, showPlayer = false) }
+    }
+
+    fun onCloseQueue(returnToPlayer: Boolean = true) {
+        _uiState.update {
+            it.copy(
+                showQueue = false,
+                showPlayer = returnToPlayer && playback.state.value.track != null
+            )
+        }
+    }
+
+    fun onQueueMove(from: Int, to: Int) = playback.moveQueueItem(from, to)
+
+    fun onQueueRemove(index: Int) = playback.removeQueueItem(index)
+
+    fun onQueuePlay(index: Int) = playback.playQueueAt(index)
+
+    fun onQueueInsert(track: Track, index: Int) {
+        playback.insertQueueTrack(track, index)
+        showTransient("„${track.title}“ zur Warteschlange hinzugefügt.")
+    }
+
+    // --- Suche (nur einzelne Songs) + Playlist-Link-Import ----------------------
+
+    fun onSongQueryChanged(value: String) {
+        _uiState.update { it.copy(songQuery = value, searchMessage = null) }
+    }
+
+    fun onSearchSongsClicked() {
+        val query = _uiState.value.songQuery.trim()
+        if (query.isEmpty() || _uiState.value.isSearching) return
+
+        // Eingefuegter Spotify-/Deezer-Playlist-Link wird direkt importiert.
+        if (PlaylistLinkParser.parse(query) != null) {
+            _uiState.update { it.copy(songQuery = "", searchMessage = null) }
+            importPlaylistLink(query)
+            return
+        }
+
+        val history = (_uiState.value.searchHistory.filterNot { it.equals(query, ignoreCase = true) } + query)
+            .takeLast(10)
+        _uiState.update {
+            it.copy(
+                isSearching = true,
+                searchResults = emptyList(),
+                searchHistory = history,
+                searchMessage = null,
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { YtDlpBridge.searchCandidates(query, limit = 15) }
+            }
+            val songs = outcome.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    isSearching = false,
+                    searchResults = songs,
+                    searchMessage = when {
+                        songs.isNotEmpty() -> null
+                        outcome.exceptionOrNull() != null ->
+                            "Suche fehlgeschlagen: ${outcome.exceptionOrNull()?.message ?: "Netzwerkfehler"}"
+                        else -> "Keine Songs gefunden."
+                    }
+                )
+            }
+        }
+    }
+
+    fun onHistoryClicked(query: String) {
+        _uiState.update { it.copy(songQuery = query) }
+        onSearchSongsClicked()
+    }
+
+    /** Aus geteiltem Text (ACTION_SEND): Playlist-Link importieren oder Song suchen. */
+    fun onSharedLink(link: String) {
+        val text = link.trim()
+        if (text.isEmpty()) return
+        if (PlaylistLinkParser.parse(text) != null) {
+            _uiState.update {
+                it.copy(
+                    tab = AppTab.SEARCH,
+                    songQuery = "",
+                    searchMessage = null,
+                    detailPlaylistId = null,
+                    showQueue = false,
+                    showPlayer = false
+                )
+            }
+            importPlaylistLink(text)
+        } else {
+            _uiState.update {
+                it.copy(
+                    tab = AppTab.SEARCH,
+                    songQuery = text,
+                    searchMessage = null,
+                    errorMessage = null,
+                    detailPlaylistId = null,
+                    showQueue = false,
+                    showPlayer = false
+                )
+            }
+            onSearchSongsClicked()
+        }
+    }
+
+    fun importPlaylistLink(rawLink: String) {
+        if (_uiState.value.isBusy) {
+            showTransient("Es läuft bereits ein Download. Bitte warten oder abbrechen.")
+            return
+        }
+        val link = PlaylistLinkParser.parse(rawLink)
+        if (link == null) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Kein gültiger Spotify- oder Deezer-Playlist-Link.",
+                    tab = AppTab.SEARCH,
+                    detailPlaylistId = null,
+                    showQueue = false,
+                    showPlayer = false
                 )
             }
             return
         }
-        viewModelScope.launch {
-            val context = getApplication<Application>()
-            val detail = withContext(Dispatchers.IO) { AppPlaylistStore.find(context, local.folderName) }
-            if (detail == null) {
-                playback.stop()
-                _uiState.update {
-                    it.copy(showPlayer = false, errorMessage = "$reason. Lokale Playlist nicht lesbar.")
-                }
-                return@launch
-            }
-            val tracks = detail.safeTracks.toList()
-            if (tracks.isEmpty()) {
-                playback.stop()
-                _uiState.update {
-                    it.copy(showPlayer = false, errorMessage = "$reason. Keine lokalen Songs vorhanden.")
-                }
-                return@launch
-            }
-            playback.playQueue(tracks, 0, detail.safeId)
-            _uiState.update { it.copy(onlineMode = false, showPlayer = true, errorMessage = null) }
-            appendLine("$reason - spiele lokale Playlist '${detail.safeName}'.")
+        val source: PlaylistSource = if (link.source == "deezer") DeezerRepository else SpotifyRepository
+        _uiState.update {
+            it.copy(detailPlaylistId = null, showQueue = false, showPlayer = false)
         }
+        startImport(link.source, link.playlistId, source, rawLink)
     }
 
-    /** Geschmacks-Seeds: zuletzt gehoerte Interpreten + haeufigste Interpreten der Bibliothek. */
-    private suspend fun buildTasteSeeds(): List<String> {
-        val context = getApplication<Application>()
-        val recent = withContext(Dispatchers.IO) { ListeningHistory.recentArtists(4) }
-        val libraryArtists = withContext(Dispatchers.IO) {
-            AppPlaylistStore.load(context)
-                .flatMap { it.safeTracks }
-                .mapNotNull { track ->
-                    track.artist.trim().takeIf { !RecommendationFilter.isPlaceholderArtist(it) }
-                }
-                .groupingBy { it }
-                .eachCount()
-                .entries
-                .sortedByDescending { it.value }
-                .map { it.key }
-        }
-        return (recent + libraryArtists)
-            .distinctBy { RecommendationFilter.normalize(it) }
-            .take(6)
+    /**
+     * Manueller Abgleich einer importierten Playlist mit ihrer Quelle:
+     * noch fehlende Titel werden ergänzt, lokale Änderungen bleiben erhalten.
+     */
+    fun syncImportedPlaylist(playlist: Playlist) {
+        if (!playlist.isImported) throw IllegalArgumentException("Nur importierte Playlists koennen abgeglichen werden.")
+        val sourceId = playlist.sourcePlaylistId?.takeIf { it.isNotBlank() } ?: return
+        val source: PlaylistSource = if (playlist.source == "deezer") DeezerRepository else SpotifyRepository
+        startImport(
+            sourceName = playlist.source,
+            playlistId = sourceId,
+            source = source,
+            rawLink = "",
+            addToHistory = false
+        )
     }
 
-    /** Laedt geschmacksnahe Online-Vorschlaege fuer die Startseite (nicht immer dieselben). */
-    fun loadHomeSuggestions() {
-        if (_uiState.value.isLoadingSuggestions) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingSuggestions = true) }
+    fun onSyncPlaylist(playlist: Playlist) {
+        if (_uiState.value.isBusy) {
+            showTransient("Es läuft bereits ein Download. Bitte warten oder abbrechen.")
+            return
+        }
+        if (!playlist.isImported || playlist.sourcePlaylistId.isNullOrBlank()) {
+            showTransient("Diese Playlist stammt nicht aus Spotify oder Deezer.")
+            return
+        }
+        syncImportedPlaylist(playlist)
+    }
+
+    private fun startImport(
+        sourceName: String,
+        playlistId: String,
+        source: PlaylistSource,
+        rawLink: String,
+        addToHistory: Boolean = true
+    ) {
+        val history = if (addToHistory) {
+            (_uiState.value.searchHistory.filterNot { it.equals(rawLink, ignoreCase = true) } + rawLink)
+                .takeLast(10)
+        } else {
+            _uiState.value.searchHistory
+        }
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                progressCurrent = 0,
+                progressTotal = 0,
+                currentSong = null,
+                statusLines = listOf("Playlist-Import gestartet..."),
+                errorMessage = null,
+                searchResults = emptyList(),
+                searchMessage = null,
+                searchHistory = history,
+                showQueue = false
+            )
+        }
+        syncCancelled = false
+        SyncForegroundService.start(app, "Importiere Playlist...")
+        syncJob = viewModelScope.launch {
+            var importedId: String? = null
+            var failure: String? = null
             try {
-                val seeds = buildTasteSeeds()
-                val recommendations = runCatching {
-                    RadioRecommender.homeRecommendations(seeds, count = 10)
-                }.getOrDefault(emptyList())
-                _uiState.update { it.copy(homeSuggestions = recommendations) }
+                importedId = withContext(Dispatchers.IO) {
+                    PlaylistSyncManager.importPlaylist(
+                        context = app,
+                        source = source,
+                        playlistId = playlistId,
+                        sourceName = sourceName,
+                        format = _uiState.value.selectedFormat
+                    ) { event -> appendEvent(event) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e.message ?: "Unbekannter Fehler"
+                appendLine("Fehler: $failure")
+                _uiState.update { it.copy(errorMessage = "Import fehlgeschlagen: $failure") }
             } finally {
-                _uiState.update { it.copy(isLoadingSuggestions = false) }
+                SyncForegroundService.stop(app)
+                _uiState.update { it.copy(isBusy = false, currentSong = null) }
+                val cancelled = syncCancelled
+                val id = importedId
+                val failureMessage = failure
+                viewModelScope.launch {
+                    reloadPlaylists()
+                    scanLibrary()
+                    if (!cancelled && id != null) {
+                        _uiState.update {
+                            it.copy(detailPlaylistId = id, tab = AppTab.LIBRARY, showQueue = false)
+                        }
+                        if (failureMessage == null) {
+                            val failedCount = _uiState.value.statusLines.count {
+                                it.startsWith("Fehlgeschlagen")
+                            }
+                            if (failedCount > 0) {
+                                _uiState.update {
+                                    it.copy(
+                                        errorMessage = "$failedCount Titel konnten nicht geladen werden. " +
+                                            "Du kannst die Playlist jederzeit ergänzen."
+                                    )
+                                }
+                            } else {
+                                showTransient("Playlist importiert.")
+                            }
+                        }
+                    } else if (cancelled) {
+                        showTransient("Import abgebrochen.")
+                    }
+                }
             }
         }
+    }
+
+    /** Laedt einen einzelnen Suchtreffer mit gewaehltem Playlist-Ziel herunter. */
+    fun downloadCandidate(
+        candidate: MatchScorer.Candidate,
+        targetPlaylistId: String?,
+        newPlaylistName: String?
+    ) {
+        if (_uiState.value.isBusy) {
+            showTransient("Es läuft bereits ein Download. Bitte warten oder abbrechen.")
+            return
+        }
+        val trimmedNewName = newPlaylistName?.trim()
+        if (trimmedNewName != null && trimmedNewName.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Bitte einen Namen für die neue Playlist eingeben.") }
+            return
+        }
+        if (targetPlaylistId != null &&
+            _uiState.value.playlists.none { it.id == targetPlaylistId }
+        ) {
+            _uiState.update { it.copy(errorMessage = "Ziel-Playlist wurde nicht gefunden.") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                progressCurrent = 0,
+                progressTotal = 1,
+                currentSong = null,
+                statusLines = listOf("Song-Download gestartet..."),
+                errorMessage = null,
+                searchMessage = null
+            )
+        }
+        syncCancelled = false
+        SyncForegroundService.start(app, "Lade Song...")
+        syncJob = viewModelScope.launch {
+            var downloaded: Track? = null
+            var createdNewPlaylist = false
+            try {
+                val track = withContext(Dispatchers.IO) {
+                    PlaylistSyncManager.downloadCandidate(
+                        context = app,
+                        candidate = candidate,
+                        format = _uiState.value.selectedFormat
+                    ) { event -> appendEvent(event) }
+                }
+                downloaded = track
+                withContext(Dispatchers.IO) {
+                    when {
+                        trimmedNewName != null -> {
+                            val created = AppPlaylistStore.createPlaylist(app, trimmedNewName)
+                            AppPlaylistStore.addTracks(app, created.id, listOf(track))
+                            createdNewPlaylist = true
+                        }
+                        targetPlaylistId != null -> {
+                            AppPlaylistStore.addTracks(app, targetPlaylistId, listOf(track))
+                        }
+                        else -> AppPlaylistStore.putMeta(app, track)
+                    }
+                }
+                appendLine("Fertig.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.message ?: "Unbekannter Fehler"
+                appendLine("Fehler: $message")
+                _uiState.update { it.copy(errorMessage = "Download fehlgeschlagen: $message") }
+            } finally {
+                SyncForegroundService.stop(app)
+                _uiState.update { it.copy(isBusy = false, currentSong = null) }
+                val cancelled = syncCancelled
+                val resultTrack = downloaded
+                val newPlaylist = createdNewPlaylist
+                viewModelScope.launch {
+                    reloadPlaylists()
+                    scanLibrary()
+                    if (!cancelled && resultTrack != null) {
+                        val targetName = trimmedNewName
+                            ?: targetPlaylistId?.let { id ->
+                                _uiState.value.playlists.firstOrNull { it.id == id }?.name
+                            }
+                        showTransient(
+                            when {
+                                newPlaylist && targetName != null ->
+                                    "Song heruntergeladen und Playlist „$targetName“ erstellt."
+                                targetName != null ->
+                                    "Song zu „$targetName“ hinzugefügt."
+                                else -> "Song heruntergeladen – im Musikordner gespeichert."
+                            }
+                        )
+                    } else if (cancelled) {
+                        showTransient("Download abgebrochen.")
+                    }
+                }
+            }
+        }
+    }
+
+    /** Bricht den laufenden Import/Download ab; bereits geladene Songs bleiben erhalten. */
+    fun cancelSync() {
+        if (!_uiState.value.isBusy) return
+        syncCancelled = true
+        syncJob?.cancel()
+        SyncForegroundService.stop(app)
+        appendLine("Abgebrochen.")
+        _uiState.update { it.copy(isBusy = false, currentSong = null) }
+    }
+
+    // --- Einstellungen ----------------------------------------------------------
+
+    fun onFormatSelected(format: AudioFormat) {
+        prefs().edit().putString(KEY_DEFAULT_FORMAT, format.name).apply()
+        _uiState.update { it.copy(selectedFormat = format) }
     }
 
     fun onFadeEnabled(enabled: Boolean) {
@@ -358,8 +851,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         playback.setFadeSeconds(if (_uiState.value.fadeEnabled) value else 0)
         _uiState.update { it.copy(fadeSeconds = value) }
     }
-
-    // --- Equalizer -------------------------------------------------------------
 
     private fun persistEqState() {
         val fx = AudioFx.state.value
@@ -391,66 +882,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         persistEqState()
     }
 
-    fun onTabSelected(tab: AppTab) {
-        _uiState.update { it.copy(tab = tab) }
-        if (tab == AppTab.START) loadHomeSuggestions()
-    }
-
-    fun onShowPlayer(show: Boolean) {
-        _uiState.update { it.copy(showPlayer = show) }
-    }
-
-    /** Spielt einen Song der geoeffneten Detail-Playlist (Queue = ganze Playlist). */
-    fun onPlayTrack(index: Int) {
-        val detail = _uiState.value.detailPlaylist ?: return
-        val track = detail.tracks.getOrNull(index) ?: return
-        val current = playback.state.value
-        if (current.folderName == detail.folderName &&
-            current.track?.spotifyTrackId == track.spotifyTrackId &&
-            current.queueIndex == index
-        ) {
-            playback.togglePlayPause()
-            _uiState.update { it.copy(showPlayer = true) }
-            return
-        }
-        onlineFailureStreak = 0
-        playRequestGeneration++
-        _uiState.update { it.copy(errorMessage = null, showPlayer = true, onlineMode = false) }
-        playback.playQueue(detail.tracks, index, detail.folderName)
-    }
-
-    /** Lokale Audiodatei fehlt: verstaendliche Meldung statt stillem Abbruch/Absturz. */
-    private fun onLocalTrackMissing(track: IndexedTrack) {
-        playback.stop()
-        val name = track.title.ifBlank { "Song" }
-        val message = "Datei fehlt: $name. Bitte die Playlist aktualisieren, um den Song erneut zu laden."
-        appendLine(message)
-        _uiState.update { it.copy(showPlayer = false, errorMessage = message) }
-    }
-
-    /** Bricht den laufenden Sync ab; bereits geladene Songs bleiben im Index erhalten. */
-    fun cancelSync() {
-        syncCancelled = true
-        pendingSyncs.clear()
-        syncJob?.cancel()
-        SyncForegroundService.stop(getApplication())
-        _uiState.update { it.copy(isBusy = false, currentSong = null) }
-        appendLine("Sync abgebrochen.")
-    }
-
-    /** Gesetzt bei explizitem Abbruch, damit finally die Warteschlange nicht fortsetzt. */
-    private var syncCancelled = false
-
-    fun onFormatSelected(format: AudioFormat) {
-        prefs().edit().putString(KEY_DEFAULT_FORMAT, format.name).apply()
-        _uiState.update { it.copy(selectedFormat = format) }
-    }
-
-    fun onFilterChanged(value: String) {
-        _uiState.update { it.copy(playlistFilter = value) }
-    }
-
-    // --- Profil (nur lokaler Anzeigename, kein Konto) --------------------------
+    // --- Profil (nur lokaler Anzeigename) ---------------------------------------
 
     fun onProfileNameEdited() {
         if (_uiState.value.profileError != null) {
@@ -468,616 +900,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(profileName = trimmed, profileError = null) }
     }
 
-    // --- Speicherort -----------------------------------------------------------
+    // --- Navigation -------------------------------------------------------------
 
-    fun onStorageFolderPicked(uri: Uri) {
-        viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { StorageManager.persistTreeUri(getApplication(), uri) }.isSuccess
-            }
-            if (ok) {
-                prefs().edit().putString(KEY_STORAGE_FOLDER, uri.toString()).apply()
-                _uiState.update { it.copy(hasStorageFolder = true, storageFolder = uri.toString(), errorMessage = null) }
-                refreshLocalPlaylists()
-            } else {
-                _uiState.update { it.copy(errorMessage = "Speicherort konnte nicht gemerkt werden (Berechtigung).") }
-            }
-        }
-    }
-
-    fun refreshLocalPlaylists() {
-        viewModelScope.launch {
-            val summaries = withContext(Dispatchers.IO) {
-                val context = getApplication<Application>()
-                AppPlaylistStore.load(context).map { stored ->
-                    LocalPlaylistSummary(
-                        folderName = stored.safeId,
-                        spotifyPlaylistId = stored.safeId,
-                        name = stored.safeName,
-                        trackCount = stored.safeTracks.size,
-                        lastSynced = stored.lastSynced.orEmpty(),
-                        coverUrl = stored.coverUrl ?: stored.safeTracks.firstOrNull()?.coverUrl,
-                        source = stored.safeSource
-                    )
-                }
-            }
-            _uiState.update { it.copy(localPlaylists = summaries) }
-        }
-    }
-
-    // --- Detail-Ansicht -------------------------------------------------------
-
-    fun openPlaylist(folderName: String) {
-        loadDetail(folderName)
-    }
-
-    fun closeDetail() {
-        _uiState.update { it.copy(detailPlaylist = null) }
-    }
-
-    private fun loadDetail(folderName: String) {
-        viewModelScope.launch {
-            val context = getApplication<Application>()
-            val stored = withContext(Dispatchers.IO) {
-                AppPlaylistStore.find(context, folderName)
-            }
-            if (stored == null) {
-                _uiState.update {
-                    it.copy(
-                        detailPlaylist = PlaylistDetailState(
-                            folderName = folderName, name = folderName, spotifyPlaylistId = "",
-                            lastSynced = "", tracks = emptyList(), remoteError = "Playlist nicht lesbar."
-                        )
-                    )
-                }
-                return@launch
-            }
-            _uiState.update {
-                it.copy(
-                    detailPlaylist = PlaylistDetailState(
-                        folderName = stored.safeId,
-                        name = stored.safeName,
-                        spotifyPlaylistId = stored.safeId,
-                        lastSynced = stored.lastSynced.orEmpty(),
-                        tracks = stored.safeTracks.toList(),
-                        source = stored.safeSource,
-                        coverUrl = stored.coverUrl ?: stored.safeTracks.firstOrNull()?.coverUrl
-                    )
-                )
-            }
-            loadRemoteIds(stored.safeId, stored.safeSource)
-        }
-    }
-
-    /** Vergleicht den lokalen Index mit der aktuellen Spotify/Deezer-Playlist. */
-    private fun loadRemoteIds(playlistId: String, source: String = "spotify") {
-        // Lokale Sammlungen (SoundCloud/Einzelne Songs) haben keine Remote-Quelle.
-        if (playlistId.isBlank() || source == "soundcloud" || source == "youtube") return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(detailPlaylist = it.detailPlaylist?.copy(isLoadingRemote = true, remoteError = null))
-            }
-            try {
-                val ref = sourceFor(source).fetchPlaylistRef(playlistId)
-                _uiState.update {
-                    it.copy(
-                        detailPlaylist = it.detailPlaylist?.copy(
-                            // Bei unvollstaendiger Liste keinen Vergleich anzeigen -
-                            // sonst wirken lokal vorhandene Songs faelschlich "veraltet".
-                            remoteIds = if (ref.limitedToEmbed) null else ref.trackIds.toSet(),
-                            remoteError = if (ref.limitedToEmbed)
-                                "Nur die ersten ${ref.trackIds.size} Tracks erreichbar - kein vollstaendiger Vergleich."
-                            else null,
-                            isLoadingRemote = false
-                        )
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        detailPlaylist = it.detailPlaylist?.copy(
-                            remoteError = e.message ?: "Playlist nicht erreichbar.",
-                            isLoadingRemote = false
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    fun deletePlaylist(folderName: String) {
-        if (_uiState.value.isBusy) return
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            // Nur die Playlist-Zuordnung loeschen; Audiodateien bleiben im
-            // gemeinsamen Musikordner (koennen von anderen Playlists genutzt werden).
-            withContext(Dispatchers.IO) { AppPlaylistStore.delete(context, folderName) }
-            if (_uiState.value.detailPlaylist?.folderName == folderName) {
-                _uiState.update { it.copy(detailPlaylist = null) }
-            }
-            refreshLocalPlaylists()
-        }
-    }
-
-    fun onRetryTrack(trackId: String) {
-        val detail = _uiState.value.detailPlaylist ?: return
-        if (_uiState.value.isBusy) return
-        val context = getApplication<Application>()
-        _uiState.update {
-            it.copy(isBusy = true, errorMessage = null, statusLines = emptyList(), currentSong = null)
-        }
-        syncCancelled = false
-        SyncForegroundService.start(context, "Lade fehlenden Song nach...")
-        syncJob = viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    PlaylistSyncManager.syncSingleTrack(
-                        context, sourceFor(detail.source), detail.spotifyPlaylistId, trackId, _uiState.value.selectedFormat
-                    ) { appendEvent(it) }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
-                appendLine("Fehler: ${e.message}")
-            } finally {
-                SyncForegroundService.stop(context)
-                _uiState.update { it.copy(isBusy = false, currentSong = null) }
-                refreshLocalPlaylists()
-                _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
-                if (!syncCancelled && pendingSyncs.isNotEmpty()) {
-                    val next = pendingSyncs.removeFirst()
-                    onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
-                }
-            }
-        }
-    }
-
-    // --- Download / Update ----------------------------------------------------
-
-    fun onUpdateClicked(playlistId: String, source: String = "spotify") {
-        if (source == "soundcloud" || source == "youtube") {
-            appendLine("Lokale Sammlung '$playlistId' hat keine Online-Quelle zum Abgleichen.")
-            return
-        }
-        startSync(sourceFor(source), playlistId, source)
-    }
-
-    private fun sourceFor(source: String): PlaylistSource =
-        if (source == "deezer") DeezerRepository else SpotifyRepository
-
-    /** Wartende Playlists fuer "Alle aktualisieren". */
-    private val pendingSyncs = ArrayDeque<String>()
-
-    /** Aktualisiert alle Playlists nacheinander (eine Warteschlange). */
-    fun onUpdateAllClicked() {
-        if (_uiState.value.isBusy) return
-        pendingSyncs.clear()
-        pendingSyncs.addAll(_uiState.value.localPlaylists.map { it.source + "|" + it.spotifyPlaylistId })
-        if (pendingSyncs.isNotEmpty()) {
-            val next = pendingSyncs.removeFirst()
-            onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
-        }
-    }
-
-    /** Erkennt SoundCloud-Links und laedt sie direkt (ohne YouTube-Matching). */
-    private fun isSoundcloudLink(input: String): Boolean =
-        Regex("""soundcloud\.com|snd\.sc""").containsMatchIn(input)
-
-    fun onSoundcloudDownload(url: String) {
-        if (_uiState.value.isBusy) {
-            _uiState.update { it.copy(errorMessage = "Es laeuft bereits ein Download.") }
-            return
-        }
-        if (!_uiState.value.hasStorageFolder) {
-            _uiState.update { it.copy(errorMessage = "Bitte zuerst einen Speicherort auswaehlen.") }
-            return
-        }
-        val context = getApplication<Application>()
-        _uiState.update {
-            it.copy(isBusy = true, currentSong = null, statusLines = listOf("SoundCloud-Download gestartet..."), errorMessage = null)
-        }
-        syncCancelled = false
-        SyncForegroundService.start(context, "Lade SoundCloud-Song...")
-        syncJob = viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    PlaylistSyncManager.downloadDirect(context, url, _uiState.value.selectedFormat) { appendEvent(it) }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
-                appendLine("Fehler: ${e.message}")
-            } finally {
-                SyncForegroundService.stop(context)
-                _uiState.update { it.copy(isBusy = false, currentSong = null) }
-                refreshLocalPlaylists()
-            }
-        }
-    }
-
-    // --- Suche -----------------------------------------------------------------
-
-    fun onSongQueryChanged(value: String) {
-        _uiState.update { it.copy(songQuery = value, errorMessage = null) }
-    }
-
-    fun onSearchFilterSelected(index: Int) {
-        _uiState.update { it.copy(searchFilter = index) }
-    }
-
-    fun onToggleStatusPanel() {
-        _uiState.update { it.copy(showStatusPanel = !it.showStatusPanel) }
-    }
-
-    /** Aus geteiltem Text (ACTION_SEND) uebernommen: Suchfeld fuellen und starten. */
-    fun onSharedLink(link: String) {
-        val text = link.trim()
-        if (text.isEmpty()) return
-        _uiState.update { it.copy(tab = AppTab.SEARCH, songQuery = text, errorMessage = null) }
-        if (PlaylistLinkParser.isPlaylistLink(text) || isSoundcloudLink(text)) {
-            onSearchSongsClicked()
-        }
-    }
-
-    /** Sucht Songs, Playlists und Bands - oder importiert einen eingefuegten Playlist-Link. */
-    fun onSearchSongsClicked() {
-        val query = _uiState.value.songQuery.trim()
-        if (query.isEmpty() || _uiState.value.isSearching) return
-
-        // Eingefuegter Spotify-/Deezer-Playlist-Link: direkt laden und oeffnen.
-        val link = PlaylistLinkParser.parse(query)
-        if (link != null) {
-            importPlaylistLink(link, query)
-            return
-        }
-        if (isSoundcloudLink(query)) {
-            _uiState.update { it.copy(songQuery = "", errorMessage = null) }
-            onSoundcloudDownload(query)
-            return
-        }
-
-        val history = (_uiState.value.searchHistory.filterNot { it.equals(query, ignoreCase = true) } + query)
-            .takeLast(10)
+    fun onTabSelected(tab: AppTab) {
         _uiState.update {
             it.copy(
-                isSearching = true,
-                songQuery = "",
-                searchResults = emptyList(),
-                searchPlaylists = emptyList(),
-                searchArtists = emptyList(),
-                searchHistory = history,
-                errorMessage = null
+                tab = tab,
+                detailPlaylistId = if (tab == AppTab.START || tab == AppTab.SEARCH || tab == AppTab.SETTINGS)
+                    null else it.detailPlaylistId,
+                showQueue = false
             )
         }
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                coroutineScope {
-                    val songsDeferred = async { runCatching { YtDlpBridge.searchCandidates(query, limit = 15) } }
-                    val playlistsDeferred = async { runCatching { DeezerRepository.searchPlaylists(query, limit = 8) } }
-                    val artistsDeferred = async { runCatching { DeezerRepository.searchArtists(query, limit = 8) } }
-                    Triple(songsDeferred.await(), playlistsDeferred.await(), artistsDeferred.await())
-                }
-            }
-            val songs = outcome.first.getOrDefault(emptyList())
-            val playlists = outcome.second.getOrDefault(emptyList())
-            val deezerArtists = outcome.third.getOrDefault(emptyList())
-            // Rauschtreffer (Tutorials, Covers, Remixe, Edits) ausblenden, solange
-            // der Nutzer nicht ausdruecklich danach sucht. Bleibt nichts uebrig,
-            // werden die Originaltreffer gezeigt statt einer leeren Liste.
-            val cleanSongs = songs.filterNot { candidate ->
-                RecommendationFilter.isNoisySearchResult(candidate.title, candidate.channel, query)
-            }
-            val visibleSongs = cleanSongs.ifEmpty { songs }
-            val extractedArtists = visibleSongs.mapNotNull { candidate ->
-                TrackMetadata.parse(candidate.title, candidate.channel).artist
-                    .trim()
-                    .takeIf { it.isNotEmpty() && !RecommendationFilter.isPlaceholderArtist(it) }
-            }
-            val artists = (deezerArtists.map { it.name } + extractedArtists)
-                .distinctBy { it.lowercase() }
-                .take(10)
-            val error = outcome.first.exceptionOrNull()
-                ?: outcome.second.exceptionOrNull()
-                ?: outcome.third.exceptionOrNull()
-            _uiState.update {
-                it.copy(
-                    searchResults = visibleSongs,
-                    searchPlaylists = playlists,
-                    searchArtists = artists,
-                    isSearching = false,
-                    errorMessage = if (visibleSongs.isEmpty() && playlists.isEmpty() && artists.isEmpty() && error != null)
-                        "Suche fehlgeschlagen: ${error.message ?: "Netzwerkfehler"}" else null
-                )
-            }
-        }
     }
 
-    /** Laedt einen erkannten Playlist-Link herunter (oder oeffnet eine bereits lokale Playlist). */
-    private fun importPlaylistLink(link: PlaylistLink, rawQuery: String) {
-        if (_uiState.value.isBusy) {
-            _uiState.update {
-                it.copy(errorMessage = "Es laeuft bereits ein Download. Bitte warten oder abbrechen.")
-            }
-            return
-        }
-        val history = (_uiState.value.searchHistory.filterNot { it.equals(rawQuery, ignoreCase = true) } + rawQuery)
-            .takeLast(10)
-        _uiState.update {
-            it.copy(
-                songQuery = "",
-                errorMessage = null,
-                searchResults = emptyList(),
-                searchPlaylists = emptyList(),
-                searchArtists = emptyList(),
-                searchHistory = history
-            )
-        }
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            val exists = withContext(Dispatchers.IO) {
-                AppPlaylistStore.find(context, link.playlistId) != null
-            }
-            if (exists) {
-                loadDetail(link.playlistId)
-            } else {
-                startSync(sourceFor(link.source), link.playlistId, link.source, openDetailOnFinish = true)
-            }
-        }
-    }
-
-    /** Klick auf einen Online-Playlist-Treffer: vorhandene oeffnen, sonst herunterladen. */
-    fun onPlaylistSummaryClicked(playlist: RemotePlaylistSummary) {
-        if (_uiState.value.isBusy) {
-            _uiState.update { it.copy(errorMessage = "Es laeuft bereits ein Download. Bitte warten oder abbrechen.") }
-            return
-        }
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            val exists = withContext(Dispatchers.IO) {
-                AppPlaylistStore.find(context, playlist.id) != null
-            }
-            if (exists) {
-                loadDetail(playlist.id)
-            } else {
-                startSync(sourceFor(playlist.source), playlist.id, playlist.source, openDetailOnFinish = true)
-            }
-        }
-    }
-
-    // --- Online-Wiedergabe -----------------------------------------------------
-
-    /** Spielt einen Suchtreffer direkt ab und baut eine passende Radio-Queue dazu. */
-    fun onPlayOnlineCandidate(candidate: MatchScorer.Candidate) {
-        if (!hasInternet()) {
-            fallbackToOffline("Keine Internetverbindung")
-            return
-        }
-        val generation = ++playRequestGeneration
-        onlineFailureStreak = 0
-        viewModelScope.launch {
-            _uiState.update { it.copy(errorMessage = null, onlineMode = true) }
-            val parsed = TrackMetadata.parse(candidate.title, candidate.channel)
-            val seedTitle = parsed.title.ifBlank { candidate.title.trim() }
-            val seedArtist = parsed.artist.trim()
-            val seed = RecommendedTrack(
-                title = seedTitle,
-                artist = seedArtist,
-                durationMs = (candidate.durationSec ?: 0).toLong() * 1000L,
-                coverUrl = "https://i.ytimg.com/vi/${candidate.videoId}/hqdefault.jpg",
-                videoId = candidate.videoId
-            )
-            val recommendations = runCatching {
-                RadioRecommender.recommendationsForSeed(
-                    title = seedTitle,
-                    artist = seedArtist,
-                    videoId = candidate.videoId,
-                    count = 8
-                )
-            }.getOrDefault(emptyList())
-            if (generation != playRequestGeneration) return@launch
-            val tracks = buildList {
-                add(seed.toIndexedTrack(0))
-                recommendations.forEachIndexed { index, rec -> add(rec.toIndexedTrack(index + 1)) }
-            }
-            playback.playOnlineQueue(tracks, 0)
-            _uiState.update { it.copy(showPlayer = true, onlineMode = true) }
-        }
-    }
-
-    /** Spielt einen Vorschlag ("Vorschlaege fuer dich") mit passender Radio-Queue. */
-    fun onPlayRecommendation(recommendation: RecommendedTrack) {
-        if (!hasInternet()) {
-            fallbackToOffline("Keine Internetverbindung")
-            return
-        }
-        val generation = ++playRequestGeneration
-        onlineFailureStreak = 0
-        viewModelScope.launch {
-            _uiState.update { it.copy(errorMessage = null, onlineMode = true) }
-            val recommendations = runCatching {
-                RadioRecommender.recommendationsForSeed(
-                    title = recommendation.title,
-                    artist = recommendation.artist,
-                    videoId = recommendation.videoId,
-                    count = 8
-                )
-            }.getOrDefault(emptyList())
-            if (generation != playRequestGeneration) return@launch
-            val tracks = buildList {
-                add(recommendation.toIndexedTrack(0))
-                recommendations.forEachIndexed { index, rec -> add(rec.toIndexedTrack(index + 1)) }
-            }
-            playback.playOnlineQueue(tracks, 0)
-            _uiState.update { it.copy(showPlayer = true, onlineMode = true) }
-        }
-    }
-
-    /** Laedt einen Vorschlag als Einzelsong herunter (loest bei Bedarf die Video-ID auf). */
-    fun onDownloadRecommendation(recommendation: RecommendedTrack) {
-        if (_uiState.value.isBusy) return
-        if (!_uiState.value.hasStorageFolder) {
-            _uiState.update { it.copy(errorMessage = "Bitte zuerst einen Speicherort auswaehlen.") }
-            return
-        }
-        viewModelScope.launch {
-            val videoId = recommendation.videoId?.takeIf { it.isNotBlank() }
-            val artist = recommendation.artist.trim()
-                .takeIf { !RecommendationFilter.isPlaceholderArtist(it) }
-            val candidate: MatchScorer.Candidate? = if (videoId != null) {
-                MatchScorer.Candidate(
-                    videoId = videoId,
-                    title = if (artist != null) "$artist - ${recommendation.title}" else recommendation.title,
-                    durationSec = (recommendation.durationMs / 1000L).toInt().takeIf { it > 0 },
-                    url = "https://www.youtube.com/watch?v=$videoId",
-                    channel = artist
-                )
-            } else {
-                runCatching {
-                    RadioRecommender.resolveCandidate(recommendation.title, artist.orEmpty(), recommendation.durationMs)
-                }.getOrNull()
-            }
-            if (candidate == null) {
-                _uiState.update { it.copy(errorMessage = "Kein passender Song zum Herunterladen gefunden.") }
-                return@launch
-            }
-            onDownloadCandidate(candidate)
-        }
-    }
-
-    /** Laedt den aktuell im Player laufenden Song herunter (Duplikat-Check inklusive). */
-    fun onDownloadCurrentTrack() {
-        val track = playback.state.value.track ?: return
-        if (_uiState.value.isBusy) return
-        val context = getApplication<Application>()
-        val artist = track.artist.trim().takeIf { !RecommendationFilter.isPlaceholderArtist(it) }
-        viewModelScope.launch {
-            val exists = withContext(Dispatchers.IO) {
-                AppPlaylistStore.containsSong(context, track.title, artist.orEmpty())
-            }
-            if (exists) {
-                _uiState.update { it.copy(errorMessage = "Bereits vorhanden: ${track.title}") }
-                appendLine("Bereits vorhanden: ${track.title}")
-                return@launch
-            }
-            val knownVideoId = track.youtubeId?.takeIf { it.isNotBlank() }
-            val candidate = if (knownVideoId != null) {
-                MatchScorer.Candidate(
-                    videoId = knownVideoId,
-                    title = if (artist != null) "$artist - ${track.title}" else track.title,
-                    durationSec = (track.durationMs / 1000L).toInt().takeIf { it > 0 },
-                    url = "https://www.youtube.com/watch?v=$knownVideoId",
-                    channel = artist
-                )
-            } else {
-                runCatching {
-                    RadioRecommender.resolveCandidate(track.title, artist.orEmpty(), track.durationMs)
-                }.getOrNull()
-            }
-            if (candidate == null) {
-                _uiState.update { it.copy(errorMessage = "Kein passender Song zum Herunterladen gefunden.") }
-                return@launch
-            }
-            onDownloadCandidate(candidate)
-        }
-    }
-
-    /** Laedt einen gefundenen Einzelsong-Treffer herunter. */
-    fun onDownloadCandidate(candidate: MatchScorer.Candidate) {
-        if (_uiState.value.isBusy) return
-        if (!_uiState.value.hasStorageFolder) {
-            _uiState.update { it.copy(errorMessage = "Bitte zuerst einen Speicherort auswaehlen.") }
-            return
-        }
-        val context = getApplication<Application>()
-        _uiState.update {
-            it.copy(isBusy = true, currentSong = null, statusLines = listOf("Lade ${candidate.title}..."), errorMessage = null)
-        }
-        syncCancelled = false
-        SyncForegroundService.start(context, "Lade Song...")
-        syncJob = viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    PlaylistSyncManager.downloadCandidate(context, candidate, _uiState.value.selectedFormat) { appendEvent(it) }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
-                appendLine("Fehler: ${e.message}")
-            } finally {
-                SyncForegroundService.stop(context)
-                _uiState.update { it.copy(isBusy = false, currentSong = null) }
-                refreshLocalPlaylists()
-            }
-        }
-    }
-
-    private fun startSync(
-        source: PlaylistSource,
-        playlistId: String,
-        sourceName: String,
-        openDetailOnFinish: Boolean = false
-    ) {
-        if (_uiState.value.isBusy) return
-        val context = getApplication<Application>()
-        _uiState.update {
-            it.copy(
-                isBusy = true,
-                progressCurrent = 0,
-                progressTotal = 0,
-                currentSong = null,
-                statusLines = listOf("Sync gestartet..."),
-                errorMessage = null
-            )
-        }
-        // Foreground-Service: Android darf den Prozess sonst mitten im Sync beenden.
-        syncCancelled = false
-        SyncForegroundService.start(context, "Synchronisiere Playlist...")
-        syncJob = viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    PlaylistSyncManager.sync(context, source, playlistId, _uiState.value.selectedFormat) { event ->
-                        appendEvent(event)
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Fehler: ${e.message}") }
-                appendLine("Fehler: ${e.message}")
-            } finally {
-                SyncForegroundService.stop(context)
-                _uiState.update { it.copy(isBusy = false, currentSong = null) }
-                refreshLocalPlaylists()
-                // Fehlgeschlagene Songs sichtbar machen: ohne Fehlermeldung wirkt
-                // ein komplett gescheiterter Import wie ein stiller Abbruch.
-                if (!syncCancelled && _uiState.value.errorMessage == null) {
-                    val failure = _uiState.value.statusLines.lastOrNull { it.startsWith("Fehlgeschlagen") }
-                    if (failure != null) {
-                        _uiState.update { it.copy(errorMessage = failure) }
-                    }
-                }
-                if (openDetailOnFinish) {
-                    if (!syncCancelled) {
-                        viewModelScope.launch {
-                            val exists = withContext(Dispatchers.IO) {
-                                AppPlaylistStore.find(context, playlistId) != null
-                            }
-                            if (exists) loadDetail(playlistId)
-                        }
-                    }
-                } else {
-                    _uiState.value.detailPlaylist?.let { loadDetail(it.folderName) }
-                }
-                if (!syncCancelled && pendingSyncs.isNotEmpty()) {
-                    val next = pendingSyncs.removeFirst()
-                    onUpdateClicked(next.substringAfter("|"), next.substringBefore("|"))
-                }
-            }
-        }
-    }
+    // --- intern -----------------------------------------------------------------
 
     private fun appendLine(line: String) {
         _uiState.update { state ->
@@ -1090,11 +926,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         when (event) {
             is SyncEvent.Status -> {
                 appendLine(event.message)
-                SyncForegroundService.update(getApplication(), event.message)
+                SyncForegroundService.update(app, event.message)
             }
             is SyncEvent.SongStatus -> {
                 appendLine("(${event.index}/${event.total}) ${event.title} - ${event.phase.label}")
-                SyncForegroundService.update(getApplication(), "(${event.index}/${event.total}) ${event.title}")
+                SyncForegroundService.update(
+                    app,
+                    "(${event.index}/${event.total}) ${event.title}"
+                )
                 _uiState.update {
                     it.copy(
                         progressCurrent = event.index,
@@ -1107,8 +946,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun prefs() = getApplication<Application>()
-        .getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
+    private fun showTransient(message: String) {
+        _uiState.update { it.copy(transientMessage = message) }
+        transientJob?.cancel()
+        transientJob = viewModelScope.launch {
+            delay(3_500)
+            _uiState.update { state ->
+                if (state.transientMessage == message) state.copy(transientMessage = null) else state
+            }
+        }
+    }
+
+    private fun prefs() = app.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
 
     private fun loadDefaultFormat(): AudioFormat {
         val stored = prefs().getString(KEY_DEFAULT_FORMAT, null)

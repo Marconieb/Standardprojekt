@@ -11,7 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -43,14 +44,16 @@ import com.example.playlistsync.ui.theme.CoverThumb
 
 /**
  * Vollbild-Player: Cover, Titel/Interpret, Seekbar, Vor/Zurueck,
- * Play/Pause, Dauerschleife (Repeat) und Shuffle.
+ * Play/Pause, Dauerschleife (Repeat), Shuffle sowie Zugriff auf die
+ * Warteschlange und das Hinzufuegen lokaler Titel.
  */
 @Composable
 fun PlayerScreen(
     playback: PlaybackState,
     controller: PlaybackController,
     onClose: () -> Unit,
-    onDownloadCurrent: () -> Unit = {}
+    onOpenQueue: () -> Unit,
+    onAddTrack: () -> Unit
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -77,9 +80,14 @@ fun PlayerScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                // Download-Button fuer den aktuell laufenden Song
-                IconButton(onClick = onDownloadCurrent) {
-                    Icon(Icons.Filled.Download, contentDescription = "Song herunterladen")
+                IconButton(onClick = onAddTrack) {
+                    Icon(Icons.Filled.Add, contentDescription = "Titel zur Warteschlange hinzufügen")
+                }
+                IconButton(onClick = onOpenQueue) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = "Warteschlange öffnen"
+                    )
                 }
             }
 

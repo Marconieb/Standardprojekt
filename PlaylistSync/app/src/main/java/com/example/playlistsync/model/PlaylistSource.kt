@@ -1,7 +1,7 @@
 package com.example.playlistsync.model
 
 /**
- * Eine Playlist aus einer Musikquelle (Spotify, Deezer, ...).
+ * Eine Playlist aus einer Musikquelle (Spotify, Deezer).
  * [trackIds]/[knownTracks] enthalten IDs der jeweiligen Quelle - beim Spotify-
  * Reader sind es Spotify-Track-IDs, bei Deezer Deezer-Track-IDs. Der Audio-
  * Download erfolgt immer ueber YouTube-Matching bzw. direkte yt-dlp-URLs.
@@ -17,7 +17,7 @@ data class PlaylistRef(
     val limitedToEmbed: Boolean,
     /** Cover der Playlist, null wenn nicht vorhanden. */
     val coverUrl: String? = null,
-    /** Quelle: spotify | deezer | soundcloud | youtube. */
+    /** Quelle: spotify | deezer. */
     val source: String = "spotify"
 )
 

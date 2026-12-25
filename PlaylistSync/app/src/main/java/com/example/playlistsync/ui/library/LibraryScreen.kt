@@ -1,7 +1,7 @@
 package com.example.playlistsync.ui.library
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,87 +13,96 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.playlistsync.model.LocalPlaylistSummary
+import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.ui.home.HomeUiState
+import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleSectionHeader
 import com.example.playlistsync.ui.theme.CoverThumb
 import com.example.playlistsync.ui.theme.formatTimestamp
 
 /**
- * Bibliothek-Tab: alle heruntergeladenen Playlists mit Cover, Suche und
- * Aktionen (Oeffnen/Update/Loeschen).
+ * Bibliothek-Tab: alle lokalen Playlists (leer anlegbar, per Link importiert),
+ * filtern, erstellen und zum Bearbeiten/Ablegen oeffnen.
  */
 @Composable
 fun LibraryScreen(
     state: HomeUiState,
-    onFilterChanged: (String) -> Unit,
-    onOpen: (String) -> Unit,
-    onUpdate: (String, String) -> Unit,
-    onDelete: (String) -> Unit,
-    onUpdateAll: () -> Unit,
-    onPickFolder: () -> Unit
+    onOpenPlaylist: (String) -> Unit,
+    onCreatePlaylist: (String) -> Unit
 ) {
-    val visible = state.localPlaylists.filter {
-        state.playlistFilter.isBlank() || it.name.contains(state.playlistFilter, ignoreCase = true)
+    var newName by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("") }
+    val visible = state.playlists.filter {
+        filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true)
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
             Spacer(Modifier.height(8.dp))
             AppleSectionHeader(
-                "Bibliothek",
-                "${state.localPlaylists.size} Playlist(s) auf diesem Gerät"
+                "Playlists",
+                if (state.playlists.isEmpty()) "Noch keine Playlist auf diesem Gerät"
+                else "${state.playlists.size} Playlist(s) auf diesem Gerät"
             )
         }
 
-        if (!state.hasStorageFolder) {
-            item {
-                OutlinedButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
-                    Text("Speicherort wählen")
-                }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Neue Playlist") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                AppleButton(
+                    text = "Erstellen",
+                    onClick = {
+                        val name = newName.trim()
+                        if (name.isNotEmpty()) {
+                            onCreatePlaylist(name)
+                            newName = ""
+                        }
+                    },
+                    enabled = newName.isNotBlank()
+                )
             }
         }
 
-        if (state.localPlaylists.size > 1) {
-            item {
-                OutlinedButton(
-                    onClick = onUpdateAll,
-                    enabled = !state.isBusy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (state.isBusy) "Aktualisiert …" else "Alle Playlists aktualisieren")
-                }
-            }
-        }
-
-        if (state.localPlaylists.isNotEmpty()) {
+        if (state.playlists.size > 1) {
             item {
                 OutlinedTextField(
-                    value = state.playlistFilter,
-                    onValueChange = onFilterChanged,
-                    label = { Text("Filtern") },
+                    value = filter,
+                    onValueChange = { filter = it },
+                    label = { Text("Playlists filtern") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -101,43 +110,39 @@ fun LibraryScreen(
             }
         }
 
+        state.errorMessage?.let { message ->
+            item {
+                Text(
+                    message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
         when {
-            state.localPlaylists.isEmpty() -> item {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        "Noch keine Playlist gesichert.",
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Füge im Start-Tab einen Spotify-Link ein.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
+            state.playlists.isEmpty() -> item {
+                Text(
+                    "Noch keine Playlist gesichert. Erstelle oben eine leere Playlist oder " +
+                        "importiere in der Suche einen Spotify-/Deezer-Link.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp)
+                )
             }
             visible.isEmpty() -> item {
                 Text(
-                    "Keine Playlist passt zu \"${state.playlistFilter}\".",
+                    "Keine Playlist passt zu \"${filter.trim()}\".",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
                 )
             }
-            else -> items(visible) { playlist: LocalPlaylistSummary ->
-                LibraryRow(
-                    playlist = playlist,
-                    isBusy = state.isBusy,
-                    onOpen = { onOpen(playlist.folderName) },
-                    onUpdate = { onUpdate(playlist.spotifyPlaylistId, playlist.source) },
-                    modifier = Modifier.animateItem()
-                )
+            else -> items(visible, key = { it.id }) { playlist ->
+                LibraryRow(playlist = playlist, onOpen = { onOpenPlaylist(playlist.id) })
             }
         }
 
@@ -146,22 +151,14 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryRow(
-    playlist: LocalPlaylistSummary,
-    isBusy: Boolean,
-    onOpen: () -> Unit,
-    onUpdate: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun LibraryRow(playlist: Playlist, onOpen: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         shape = RoundedCornerShape(16.dp),
-        modifier = modifier.fillMaxWidth().clickable(onClick = onOpen)
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             CoverThumb(playlist.coverUrl, size = 52.dp)
@@ -173,19 +170,33 @@ private fun LibraryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val sourceLabel = when (playlist.source) {
+                    "spotify" -> "Spotify"
+                    "deezer" -> "Deezer"
+                    else -> "Eigene Playlist"
+                }
+                val detail = buildString {
+                    append("${playlist.tracks.size} Songs")
+                    append(" · ")
+                    append(sourceLabel)
+                    playlist.lastSynced?.takeIf { it.isNotBlank() }?.let {
+                        append(" · ")
+                        append(formatTimestamp(it))
+                    }
+                }
                 Text(
-                    if (playlist.lastSynced.isNotBlank())
-                        "${playlist.trackCount} Songs · ${formatTimestamp(playlist.lastSynced)}"
-                    else "${playlist.trackCount} Songs",
+                    detail,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onUpdate, enabled = !isBusy) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Update")
-            }
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = "Playlist öffnen",
+                tint = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

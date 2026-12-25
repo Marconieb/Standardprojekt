@@ -43,7 +43,7 @@ führt zu einem Exit-Code ungleich null. Berichte liegen unter
 festhalten und den Abschlusscheck als blockiert melden.
 
 Der am 24.12.2026 geprüfte Ausgangsstand bestand Build und Unit-Tests, während
-Lint drei Fehler und zwanzig Warnungen meldete. Gerätetests bleiben gesondert.
+Lint drei Fehler und zwanzig Warnungen meldete. Gerätetests laufen gesondert.
 ## Gerätetests
 
-Einmalig im Android SDK Manager das Systemabbild Android 36, Default, x86_64 installieren. Aus PlaylistSync kann alternativ `gradlew.bat :app:pixel2api36Setup` verwendet werden. Danach führt `python tools/quality_check.py --mode ui` den verwalteten Pixel-2-Emulator aus. Die Tests starten und beenden ihren eigenen Emulator. Hardwarebeschleunigung muss verfügbar sein.
+Einmalig im Android SDK Manager das Systemabbild Android 36, Default, x86_64 installieren. Aus PlaylistSync kann alternativ `gradlew.bat :app:pixel2api36Setup` verwendet werden. Danach führt `python tools/quality_check.py --mode ui` die Compose-Tests aus. Der Ablauf erstellt bei Bedarf das verwaltete Pixel-2-Testgerät und startet eine eigene schreibgeschützte Instanz. Die APKs werden per Push installiert. Die Instanz wird anschließend beendet. Hardwarebeschleunigung muss verfügbar sein. Der direkte Gradle-Gerätetest kann bei großen APKs auf diesem Rechner während der Installation abbrechen.

@@ -1,6 +1,9 @@
 package com.example.playlistsync.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,9 +12,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -28,11 +29,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.AlertDialog
@@ -42,10 +42,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,9 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.playlistsync.R
 import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.ui.detail.PlaylistDetailScreen
@@ -65,29 +69,68 @@ import com.example.playlistsync.ui.home.HomeFeedScreen
 import com.example.playlistsync.ui.home.HomeViewModel
 import com.example.playlistsync.ui.library.LibraryScreen
 import com.example.playlistsync.ui.menu.SideMenu
+import com.example.playlistsync.ui.player.AddToQueueDialog
 import com.example.playlistsync.ui.player.PlayerScreen
+import com.example.playlistsync.ui.player.QueueScreen
 import com.example.playlistsync.ui.profile.ProfileScreen
 import com.example.playlistsync.ui.search.SearchScreen
 import com.example.playlistsync.ui.settings.SettingsScreen
 import com.example.playlistsync.ui.theme.CoverThumb
 
-/** Spotify-artige App-Huelle: Profil oben links, Inhalt, Mini-Player, Bottom-Nav. */
+/** App-Huelle: Profil oben links, Inhalt, Mini-Player, Bottom-Nav, Player/Queue. */
 @Composable
 fun AppRoot(viewModel: HomeViewModel) {
     val state by viewModel.uiState.collectAsState()
     val playback by viewModel.playbackState.collectAsState()
     var menuOpen by remember { mutableStateOf(false) }
     var showLicense by remember { mutableStateOf(false) }
+    var showAddTrackDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Kurze Hinweise (z. B. fehlende Datei, Playlist erstellt) als Snackbar.
+    LaunchedEffect(state.transientMessage) {
+        val message = state.transientMessage
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? -> if (uri != null) viewModel.onStorageFolderPicked(uri) }
 
+    // Standardordner Music/PlaylistSync lesen: Audiodatei-Berechtigung (Android 10-12
+    // bzw. 13+). Eigene SAF-Ordner brauchen keine zusaetzliche Berechtigung.
+    val context = LocalContext.current
+    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    fun hasAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.onAudioPermissionGranted() else viewModel.onAudioPermissionDenied()
+    }
+    val onRescanRequested: () -> Unit = {
+        if (state.storageIsCustom || hasAudioPermission()) viewModel.onRescanClicked()
+        else audioPermissionLauncher.launch(audioPermission)
+    }
+    LaunchedEffect(state.storageIsCustom) {
+        if (!state.storageIsCustom && !hasAudioPermission()) {
+            audioPermissionLauncher.launch(audioPermission)
+        }
+    }
+
     BackHandler(
-        enabled = state.showPlayer || state.detailPlaylist != null || menuOpen ||
-            state.tab == AppTab.PROFILE || state.tab == AppTab.SETTINGS
+        enabled = state.showQueue || state.showPlayer || state.detailPlaylist != null ||
+            menuOpen || state.tab == AppTab.PROFILE || state.tab == AppTab.SETTINGS
     ) {
         when {
+            state.showQueue -> viewModel.onCloseQueue(returnToPlayer = true)
             state.showPlayer -> viewModel.onShowPlayer(false)
             state.detailPlaylist != null -> viewModel.closeDetail()
             menuOpen -> menuOpen = false
@@ -103,63 +146,88 @@ fun AppRoot(viewModel: HomeViewModel) {
             .safeDrawingPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            AppHeader(
-                profileName = state.profileName,
-                onProfileClick = { menuOpen = true }
-            )
+            AppHeader(profileName = state.profileName, onProfileClick = { menuOpen = true })
 
             Box(modifier = Modifier.weight(1f)) {
-                AnimatedContent(
-                    targetState = state.tab,
-                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
-                    label = "tab"
-                ) { tab ->
-                    when (tab) {
-                        AppTab.START -> HomeFeedScreen(
-                            state = state,
-                            onOpenPlaylist = viewModel::openPlaylist,
-                            onOpenSearch = { viewModel.onTabSelected(AppTab.SEARCH) },
-                            onRefreshSuggestions = viewModel::loadHomeSuggestions,
-                            onPlayRecommendation = viewModel::onPlayRecommendation,
-                            onDownloadRecommendation = viewModel::onDownloadRecommendation
-                        )
-                        AppTab.SEARCH -> SearchScreen(
-                            state = state,
-                            onQueryChanged = viewModel::onSongQueryChanged,
-                            onSearchClicked = viewModel::onSearchSongsClicked,
-                            onFilterSelected = viewModel::onSearchFilterSelected,
-                            onHistoryClicked = { query ->
-                                viewModel.onSongQueryChanged(query)
-                                viewModel.onSearchSongsClicked()
-                            },
-                            onDownloadCandidate = viewModel::onDownloadCandidate,
-                            onPlayOnline = viewModel::onPlayOnlineCandidate,
-                            onOpenPlaylist = viewModel::openPlaylist,
-                            onArtistClicked = { artist ->
-                                viewModel.onSongQueryChanged(artist)
-                                viewModel.onSearchSongsClicked()
-                            },
-                            onPlaylistSummaryClicked = viewModel::onPlaylistSummaryClicked,
-                            onCancelSync = viewModel::cancelSync
-                        )
-                        AppTab.LIBRARY -> LibraryScreen(
-                            state = state,
-                            onFilterChanged = viewModel::onFilterChanged,
-                            onOpen = viewModel::openPlaylist,
-                            onUpdate = { id, src -> viewModel.onUpdateClicked(id, src) },
-                            onDelete = viewModel::deletePlaylist,
-                            onUpdateAll = viewModel::onUpdateAllClicked,
-                            onPickFolder = { folderPicker.launch(null) }
-                        )
-                        AppTab.PROFILE -> ProfileScreen(viewModel = viewModel)
-                        AppTab.SETTINGS -> SettingsScreen(
-                            viewModel = viewModel,
-                            onPickStorageFolder = { folderPicker.launch(null) }
-                        )
+                val detail = state.detailPlaylist
+                if (state.showQueue) {
+                    // Warteschlange als eigene Seite: Mini-Player bleibt darunter sichtbar.
+                    QueueScreen(
+                        playback = playback,
+                        onBack = { viewModel.onCloseQueue(returnToPlayer = true) },
+                        onAddTrack = { showAddTrackDialog = true },
+                        onMove = viewModel::onQueueMove,
+                        onRemove = viewModel::onQueueRemove,
+                        onPlayAt = viewModel::onQueuePlay
+                    )
+                } else if (detail != null) {
+                    PlaylistDetailScreen(
+                        playlist = detail,
+                        localTracks = state.localTracks,
+                        isBusy = state.isBusy,
+                        selectedFormat = state.selectedFormat,
+                        progressCurrent = state.progressCurrent,
+                        progressTotal = state.progressTotal,
+                        currentSong = state.currentSong,
+                        statusLines = state.statusLines,
+                        errorMessage = state.errorMessage,
+                        playingFilename = playback.track?.filename,
+                        isPlaying = playback.isPlaying,
+                        onBack = viewModel::closeDetail,
+                        onPlayTrack = { index -> viewModel.playPlaylistTrack(detail.id, index) },
+                        onRemoveTrack = { index -> viewModel.removeTrackFromPlaylist(detail.id, index) },
+                        onMoveTrack = { from, to -> viewModel.moveTrackInPlaylist(detail.id, from, to) },
+                        onAddLocalTrack = { filename -> viewModel.addLocalTrackToPlaylist(detail.id, filename) },
+                        onRename = { name -> viewModel.renamePlaylist(detail.id, name) },
+                        onDelete = {
+                            viewModel.deletePlaylist(detail.id)
+                            viewModel.closeDetail()
+                        },
+                        onSyncPlaylist = { viewModel.onSyncPlaylist(detail) }
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = state.tab,
+                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                        label = "tab"
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.START -> HomeFeedScreen(
+                                state = state,
+                                onOpenPlaylist = viewModel::openPlaylist,
+                                onOpenSearch = { viewModel.onTabSelected(AppTab.SEARCH) },
+                                onPlayLastPlayed = viewModel::playLastPlayed,
+                                onCreatePlaylist = viewModel::createPlaylist
+                            )
+                            AppTab.SEARCH -> SearchScreen(
+                                state = state,
+                                onQueryChanged = viewModel::onSongQueryChanged,
+                                onSearchClicked = viewModel::onSearchSongsClicked,
+                                onHistoryClicked = { query ->
+                                    viewModel.onSongQueryChanged(query)
+                                    viewModel.onSearchSongsClicked()
+                                },
+                                onDownloadCandidate = viewModel::downloadCandidate,
+                                onCancelSync = viewModel::cancelSync,
+                                onDismissError = viewModel::onDismissError
+                            )
+                            AppTab.LIBRARY -> LibraryScreen(
+                                state = state,
+                                onOpenPlaylist = viewModel::openPlaylist,
+                                onCreatePlaylist = viewModel::createPlaylist
+                            )
+                            AppTab.PROFILE -> ProfileScreen(viewModel = viewModel)
+                            AppTab.SETTINGS -> SettingsScreen(
+                                viewModel = viewModel,
+                                onPickStorageFolder = { folderPicker.launch(null) },
+                                onRescan = onRescanRequested
+                            )
+                        }
                     }
                 }
             }
 
+            // Mini-Player: ueberall sichtbar ausser im Vollbild-Player.
             AnimatedVisibility(
                 visible = playback.track != null && !state.showPlayer,
                 enter = slideInVertically { it } + fadeIn(),
@@ -182,35 +250,6 @@ fun AppRoot(viewModel: HomeViewModel) {
             )
         }
 
-        // Detail-Ansicht
-        AnimatedVisibility(
-            visible = state.detailPlaylist != null,
-            enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
-            exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160))
-        ) {
-            state.detailPlaylist?.let { detail ->
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    PlaylistDetailScreen(
-                        detail = detail,
-                        isBusy = state.isBusy,
-                        selectedFormat = state.selectedFormat,
-                        progressCurrent = state.progressCurrent,
-                        progressTotal = state.progressTotal,
-                        currentSong = state.currentSong,
-                        statusLines = state.statusLines,
-                        errorMessage = state.errorMessage,
-                        playingTrackId = playback.track?.spotifyTrackId,
-                        isPlaying = playback.isPlaying,
-                        onBack = viewModel::closeDetail,
-                        onRetryTrack = viewModel::onRetryTrack,
-                        onSyncMissing = { viewModel.onUpdateClicked(detail.spotifyPlaylistId, detail.source) },
-                        onPlayTrack = viewModel::onPlayTrack,
-                        onDeletePlaylist = { viewModel.deletePlaylist(detail.folderName); viewModel.closeDetail() }
-                    )
-                }
-            }
-        }
-
         // Vollbild-Player
         AnimatedVisibility(
             visible = state.showPlayer && playback.track != null,
@@ -221,7 +260,8 @@ fun AppRoot(viewModel: HomeViewModel) {
                 playback = playback,
                 controller = viewModel.playback,
                 onClose = { viewModel.onShowPlayer(false) },
-                onDownloadCurrent = viewModel::onDownloadCurrentTrack
+                onOpenQueue = { viewModel.onOpenQueue() },
+                onAddTrack = { showAddTrackDialog = true }
             )
         }
 
@@ -234,16 +274,30 @@ fun AppRoot(viewModel: HomeViewModel) {
             onOpenLicense = { showLicense = true }
         )
 
+        // Titelauswahl fuer die Warteschlange ("+" im Player bzw. in der Queue)
+        if (showAddTrackDialog) {
+            AddToQueueDialog(
+                localTracks = state.localTracks,
+                queueSize = playback.queue.size,
+                currentIndex = playback.queueIndex,
+                onDismiss = { showAddTrackDialog = false },
+                onAdd = { track, index ->
+                    showAddTrackDialog = false
+                    viewModel.onQueueInsert(track, index)
+                }
+            )
+        }
+
         if (showLicense) {
             AlertDialog(
                 onDismissRequest = { showLicense = false },
                 title = { Text("Lizenz & Hinweise") },
                 text = {
                     Text(
-                        "PlaylistSync – private Testversion für Freunde.\n\n" +
-                            "Audio wird über yt-dlp (GPLv3) von YouTube gesucht und per " +
+                        "PlaylistSync – private App für Freunde, Offline-Player ohne Konto und Cloud.\n\n" +
+                            "Songs werden über yt-dlp (GPLv3) von YouTube geladen und per " +
                             "FFmpegKit (LGPLv3) konvertiert. Python via Chaquopy (Apache 2.0).\n\n" +
-                            "Kein Spotify-Login, keine Client-ID, keine Server. " +
+                            "Wiedergabe nur lokaler Dateien aus deinem Musikordner. " +
                             "Nur für den privaten, nicht-kommerziellen Gebrauch."
                     )
                 },
@@ -252,6 +306,11 @@ fun AppRoot(viewModel: HomeViewModel) {
                 }
             )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
+        )
     }
 }
 
@@ -352,7 +411,7 @@ private fun BottomNav(current: AppTab, onSelect: (AppTab) -> Unit) {
             selected = current == AppTab.LIBRARY,
             onClick = { onSelect(AppTab.LIBRARY) },
             icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
-            label = { Text("Bibliothek") }
+            label = { Text("Playlists") }
         )
     }
 }
