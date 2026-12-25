@@ -110,18 +110,36 @@ fun AppRoot(viewModel: HomeViewModel) {
     fun hasAudioPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
 
+    var notificationPromptReady by remember { mutableStateOf(false) }
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) viewModel.onAudioPermissionGranted() else viewModel.onAudioPermissionDenied()
+        notificationPromptReady = true
     }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
     val onRescanRequested: () -> Unit = {
         if (state.storageIsCustom || hasAudioPermission()) viewModel.onRescanClicked()
         else audioPermissionLauncher.launch(audioPermission)
     }
+    // Erst Audiodatei-Zugriff klaeren, danach (auf Android 13+) einmalig die
+    // Notification-Berechtigung anfragen. Zwei gleichzeitige Systemdialoge
+    // wuerden den zweiten Request verwerfen und den Scan ohne Rechte starten.
     LaunchedEffect(state.storageIsCustom) {
-        if (!state.storageIsCustom && !hasAudioPermission()) {
+        if (state.storageIsCustom || hasAudioPermission()) {
+            notificationPromptReady = true
+        } else {
             audioPermissionLauncher.launch(audioPermission)
+        }
+    }
+    LaunchedEffect(notificationPromptReady) {
+        if (!notificationPromptReady || Build.VERSION.SDK_INT < 33) return@LaunchedEffect
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

@@ -273,3 +273,12 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    mit Titel „PlaylistSync v1.6.0“ und Assets `app-debug.apk` sowie
    `app-release.apk`; die Release-APK wird vor Upload auf dem Emulator
    geprüft.
+9. **Erststart-Berechtigungen nacheinander (25.12.2026):** Beim
+   Release-Frischtest fiel auf, dass ein gleichzeitig in `MainActivity.onCreate`
+   angefragtes `POST_NOTIFICATIONS` den Audio-Dialog (`READ_MEDIA_AUDIO`)
+   verdrängte; der Standardordner wurde dadurch ohne Rechte gescannt (0 Songs).
+   Die Benachrichtigungsabfrage wurde aus `MainActivity` entfernt und in
+   `AppRoot` sequenziell nach dem Audio-Dialog ausgelöst. Verifiziert mit
+   frischer Release-Installation: Audio-Dialog → Allow → Benachrichtigungs-
+   Dialog → Allow → Scan findet 4 Songs; Playlist, Wiedergabe, Warteschlange,
+   Mini-Player und yt-dlp-Suche (15 Treffer) im R8-Release funktionieren.
