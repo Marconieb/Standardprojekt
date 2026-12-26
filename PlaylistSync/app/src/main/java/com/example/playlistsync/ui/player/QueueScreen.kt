@@ -80,7 +80,7 @@ fun QueueScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("Warteschlange", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "${playback.queue.size} Titel · Änderungen gelten nur für diese Sitzung",
+                    "${playback.queue.size} Titel",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

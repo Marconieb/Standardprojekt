@@ -128,14 +128,6 @@ object LocalLibrary {
         AudioFormat.MP3 -> "audio/mpeg"
         AudioFormat.WAV -> "audio/wav"
         AudioFormat.FLAC -> "audio/flac"
-        AudioFormat.ORIGINAL -> when (actualExt.lowercase(Locale.ROOT)) {
-            "m4a", "mp4", "aac" -> "audio/mp4"
-            "opus", "ogg" -> "audio/ogg"
-            "wav" -> "audio/wav"
-            "flac" -> "audio/flac"
-            "mp3" -> "audio/mpeg"
-            else -> "audio/webm"
-        }
     }
 
     /** Ordnet eine Dateiendung dem passenden MIME-Typ zu (fuer MediaStore). */

@@ -74,26 +74,12 @@ fun SearchScreen(
         item { Spacer(Modifier.height(8.dp)) }
         item {
             Text("Suche", style = MaterialTheme.typography.displaySmall)
-            Text(
-                "Einzelne Songs finden und herunterladen – oder Playlist-Link einfügen.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
         item {
             OutlinedTextField(
                 value = state.songQuery,
                 onValueChange = onQueryChanged,
                 label = { Text("Song oder Playlist-Link") },
-                supportingText = {
-                    Text(
-                        if (playlistLink != null)
-                            "Playlist-Link erkannt (${playlistLink.source.replaceFirstChar { it.uppercase() }}) – " +
-                                "wird als Playlist importiert und heruntergeladen."
-                        else
-                            "Songs werden einzeln gesucht. Playlists nur per Spotify-/Deezer-Link importieren."
-                    )
-                },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
@@ -338,12 +324,6 @@ private fun DownloadTargetDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "Der Song wird immer im Musikordner gespeichert.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(6.dp))
                 TargetOption(
                     label = "Keine Playlist (nur Musikordner)",
                     selected = selected == "none",

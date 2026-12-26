@@ -17,13 +17,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -51,16 +54,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.LibraryTrack
 import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.model.Track
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleButtonStyle
-import com.example.playlistsync.ui.theme.AppleSectionHeader
 import com.example.playlistsync.ui.theme.CoverThumb
 import com.example.playlistsync.ui.theme.ReorderHandle
-import com.example.playlistsync.ui.theme.formatTimestamp
 
 private val ROW_HEIGHT = 68.dp
 
@@ -75,7 +75,6 @@ fun PlaylistDetailScreen(
     playlist: Playlist,
     localTracks: List<LibraryTrack>,
     isBusy: Boolean,
-    selectedFormat: AudioFormat,
     progressCurrent: Int,
     progressTotal: Int,
     currentSong: String?,
@@ -95,6 +94,7 @@ fun PlaylistDetailScreen(
     var showRename by remember(playlist.id) { mutableStateOf(false) }
     var showDelete by remember(playlist.id) { mutableStateOf(false) }
     var showAdd by remember(playlist.id) { mutableStateOf(false) }
+    var showProtocol by remember(playlist.id) { mutableStateOf(false) }
     val localFilenames = remember(localTracks) { localTracks.map { it.filename }.toSet() }
 
     LazyColumn(
@@ -121,7 +121,7 @@ fun PlaylistDetailScreen(
                 }
             }
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                CoverThumb(playlist.coverUrl, size = 96.dp)
+                CoverThumb(playlist.displayCoverUrl, size = 96.dp)
                 Spacer(Modifier.height(12.dp))
                 Text(
                     playlist.name,
@@ -130,32 +130,6 @@ fun PlaylistDetailScreen(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(4.dp))
-                val sourceLabel = when (playlist.source) {
-                    "spotify" -> "Importiert von Spotify"
-                    "deezer" -> "Importiert von Deezer"
-                    else -> "Eigene Playlist"
-                }
-                Text(
-                    buildString {
-                        append("${playlist.tracks.size} Songs · $sourceLabel")
-                        if (playlist.isImported) {
-                            append(" · Format: ${selectedFormat.label}")
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                playlist.lastSynced?.takeIf { it.isNotBlank() }?.let { timestamp ->
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Zuletzt abgeglichen: ${formatTimestamp(timestamp)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
                 Spacer(Modifier.height(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -253,19 +227,10 @@ fun PlaylistDetailScreen(
             }
         }
 
-        item {
-            AppleSectionHeader(
-                if (playlist.tracks.isEmpty()) "Noch keine Songs" else "Songs (${playlist.tracks.size})",
-                if (playlist.tracks.isEmpty()) "Füge Songs aus deinem Musikordner hinzu."
-                else "Ziehen am Griff zum Sortieren · X entfernt aus der Playlist"
-            )
-        }
-
         if (playlist.tracks.isEmpty()) {
             item {
                 Text(
-                    "Diese Playlist ist leer. Über „Songs hinzufügen“ wählst du lokale Songs " +
-                        "und heruntergeladene Titel aus deinem Musikordner.",
+                    "Noch keine Songs",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -296,19 +261,50 @@ fun PlaylistDetailScreen(
 
         if (statusLines.isNotEmpty()) {
             item {
-                Spacer(Modifier.height(4.dp))
-                Text("Protokoll", style = MaterialTheme.typography.titleSmall)
-            }
-            items(statusLines.takeLast(8)) { line ->
-                Text(
-                    line,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showProtocol = true }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Protokoll", style = MaterialTheme.typography.titleSmall)
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Protokoll anzeigen"
+                    )
+                }
             }
         }
 
         item { Box(Modifier.height(24.dp)) }
+    }
+
+    if (showProtocol) {
+        AlertDialog(
+            onDismissRequest = { showProtocol = false },
+            title = { Text("Protokoll") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    statusLines.takeLast(50).forEach { line ->
+                        Text(
+                            line,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProtocol = false }) { Text("Schließen") }
+            }
+        )
     }
 
     if (showRename) {

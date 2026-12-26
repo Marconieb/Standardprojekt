@@ -13,11 +13,13 @@ import androidx.compose.ui.unit.sp
 
 // Spotify-Optik: kraeftiges Gruen als Akzent, neutrale Apple-Flaechen.
 private val SpotifyGreen = Color(0xFF1DB954)
+private val SpotifyDarkGreen = Color(0xFF10B981)
 private val AppleInk = Color(0xFF1D1D1F)
 private val AppleSecondary = Color(0xFF6E6E73)
 private val AppleSection = Color(0xFFF5F5F7)
 private val AppleOutline = Color(0xFFD2D2D7)
 private val AppleRed = Color(0xFFD70015)
+private val AccentOrange = Color(0xFFF6600C)
 
 private val AppleLight = lightColorScheme(
     primary = SpotifyGreen,
@@ -32,7 +34,9 @@ private val AppleLight = lightColorScheme(
     surfaceContainer = AppleSection,
     outline = AppleOutline,
     outlineVariant = AppleOutline,
-    error = AppleRed
+    error = AppleRed,
+    primaryContainer = AccentOrange,
+    onPrimaryContainer = Color.White
 )
 
 private val AppleDark = darkColorScheme(
@@ -48,7 +52,9 @@ private val AppleDark = darkColorScheme(
     surfaceContainer = Color(0xFF1E1E1E),
     outline = Color(0xFF3E3E3E),
     outlineVariant = Color(0xFF3E3E3E),
-    error = Color(0xFFFF6961)
+    error = Color(0xFFFF6961),
+    primaryContainer = AccentOrange.copy(alpha = 0.15f),
+    onPrimaryContainer = Color(0xFFFFF0E0)
 )
 
 // Grosse, selbstbewusste Titel wie auf der Apple-Website.

@@ -23,7 +23,7 @@ object TenBandEqSpec {
     const val MIN_LEVEL_MB = -1200
     const val MAX_LEVEL_MB = 1200
     const val LEVEL_STEP_MB = 100
-    const val MAX_BASS_DB = 12.0
+    const val MAX_BASS_DB = 18.0
 
     val FREQUENCIES_HZ = intArrayOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
     val LABELS = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
@@ -129,9 +129,9 @@ class TenBandEqualizer(
         bypassAll()
         configured = true
 
-        if (!enabled) return
-
-        for (band in 0 until TenBandEqSpec.BAND_COUNT) {
+        // Bänder nur bei eingeschaltetem EQ; Bassverstärkung wirkt auch
+        // bei ausgeschaltetem EQ (eigener Regler in den Einstellungen).
+        if (enabled) for (band in 0 until TenBandEqSpec.BAND_COUNT) {
             val gainDb = normalized[band] / 100.0
             if (abs(gainDb) < 0.05) continue
             val freq = TenBandEqSpec.FREQUENCIES_HZ[band].toDouble()

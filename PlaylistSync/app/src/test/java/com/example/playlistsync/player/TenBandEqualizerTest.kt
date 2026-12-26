@@ -53,10 +53,23 @@ class TenBandEqualizerTest {
 
     @Test fun disabledEqualizerPassesSignalThroughUnchanged() {
         val eq = TenBandEqualizer(44100, 1)
-        eq.updateConfig(enabled = false, levels = List(10) { 600.toShort() }, bassStrength = 1000)
+        eq.updateConfig(enabled = false, levels = List(10) { 600.toShort() }, bassStrength = 0)
         val input = sine(1000.0, 2000)
         val output = run(eq, input)
         for (i in input.indices) assertEquals(input[i], output[i])
+    }
+
+    @Test fun bassWorksWhileEqBandsAreDisabled() {
+        val input = sine(80.0, 30000)
+        val flat = TenBandEqualizer(44100, 1).apply {
+            updateConfig(enabled = false, levels = List(10) { 0 }, bassStrength = 0)
+        }
+        val bass = TenBandEqualizer(44100, 1).apply {
+            updateConfig(enabled = false, levels = List(10) { 0 }, bassStrength = 1000)
+        }
+        val flatRms = rms(run(flat, input), 20000, 30000)
+        val bassRms = rms(run(bass, input), 20000, 30000)
+        assertTrue("Bass auch ohne EQ verstaerkt: flat=$flatRms bass=$bassRms", bassRms > flatRms * 1.8)
     }
 
     @Test fun boostAtOneKilohertzIncreasesThatFrequency() {

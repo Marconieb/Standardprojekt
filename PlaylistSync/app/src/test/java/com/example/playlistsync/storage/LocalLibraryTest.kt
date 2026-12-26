@@ -116,9 +116,9 @@ class LocalLibraryTest {
         assertEquals("audio/mpeg", LocalLibrary.mimeType(AudioFormat.MP3, "mp3"))
         assertEquals("audio/wav", LocalLibrary.mimeType(AudioFormat.WAV, "wav"))
         assertEquals("audio/flac", LocalLibrary.mimeType(AudioFormat.FLAC, "flac"))
-        assertEquals("audio/webm", LocalLibrary.mimeType(AudioFormat.ORIGINAL, "webm"))
-        assertEquals("audio/ogg", LocalLibrary.mimeType(AudioFormat.ORIGINAL, "opus"))
-        assertEquals("audio/mp4", LocalLibrary.mimeType(AudioFormat.ORIGINAL, "m4a"))
+        assertEquals("audio/webm", LocalLibrary.mimeTypeForExtension("song.webm"))
+        assertEquals("audio/ogg", LocalLibrary.mimeTypeForExtension("song.opus"))
+        assertEquals("audio/mp4", LocalLibrary.mimeTypeForExtension("song.m4a"))
         assertEquals("audio/mpeg", LocalLibrary.mimeTypeForExtension("SONG.MP3"))
         assertEquals("audio/ogg", LocalLibrary.mimeTypeForExtension("song.ogg"))
     }

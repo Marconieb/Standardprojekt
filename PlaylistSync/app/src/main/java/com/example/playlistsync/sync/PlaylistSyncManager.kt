@@ -277,11 +277,7 @@ object PlaylistSyncManager {
             if (!rawFile.exists() || rawFile.length() <= 0L) {
                 error("Heruntergeladene Datei fehlt")
             }
-            val outputExt = if (format == AudioFormat.ORIGINAL) {
-                downloaded.ext.ifBlank { "webm" }.lowercase(Locale.ROOT)
-            } else {
-                format.extension
-            }
+            val outputExt = format.extension
             val convertedFile = File(workDir, "converted_$index.$outputExt")
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.SongStatus.Phase.KONVERTIEREN))
             val converted = AudioConverter.convert(

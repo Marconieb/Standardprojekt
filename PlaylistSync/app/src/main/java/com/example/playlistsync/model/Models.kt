@@ -1,13 +1,10 @@
 package com.example.playlistsync.model
 
-/** Zielformat fuer Downloads. */
+/** Zielformat fuer Downloads: nur MP3, WAV und FLAC. */
 enum class AudioFormat(val extension: String, val label: String) {
-    MP3("mp3", "MP3 (320 kbps)"),
+    MP3("mp3", "MP3"),
     WAV("wav", "WAV"),
-    FLAC("flac", "FLAC"),
-    // Beste Qualitaet: die Quelle wird unveraendert gespeichert (Opus/AAC),
-    // nur Tags werden gesetzt - kein Lossy-nach-Lossy-Transcoding.
-    ORIGINAL("", "Original (beste Qualitaet)")
+    FLAC("flac", "FLAC")
 }
 
 /**
@@ -61,6 +58,10 @@ data class Playlist(
 ) {
     val isImported: Boolean
         get() = source == "spotify" || source == "deezer"
+
+    /** Anzeige-Cover: eigenes Cover, sonst das Cover des ersten Songs. */
+    val displayCoverUrl: String?
+        get() = coverUrl ?: tracks.firstOrNull()?.coverUrl
 }
 
 /** Zusaetzliche Metadaten (Cover, Tags, Dauer) fuer heruntergeladene Dateien. */

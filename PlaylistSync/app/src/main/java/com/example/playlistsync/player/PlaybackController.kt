@@ -5,8 +5,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -17,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +78,14 @@ class PlaybackController(context: Context) {
     /** Ueberblendung zwischen Songs in Sekunden (0 = aus). */
     private var fadeSeconds: Int = 3
     private var fadingIn = false
+
+    /** Lautstaerke-Faktor fuer weiches Pausieren/Fortsetzen (Ducking). */
+    private var duckFactor = 1f
+    private var duckJob: Job? = null
+
+    /** Voraufgeloeste URI des naechsten Titels (kleinere Luecke beim Wechsel). */
+    private var preloadJob: Job? = null
+    private var preloadedUri: Pair<String, String>? = null
 
     /** Wiedergabekontext (Playlist) fuer automatisches Nachfuellen. */
     private var contextTracks: List<Track> = emptyList()
@@ -220,13 +231,44 @@ class PlaybackController(context: Context) {
     fun togglePlayPause() {
         val c = controller ?: return
         if (_state.value.track == null) return
-        if (c.isPlaying) c.pause() else c.play()
+        duckJob?.cancel()
+        if (c.isPlaying) {
+            // Schnell leiser werden (max. 1 s), dann pausieren.
+            duckJob = scope.launch {
+                animateDuck(c, duckFactor, 0f, DUCK_MS)
+                if (isActive) {
+                    c.pause()
+                    _state.update { it.copy(isPlaying = false) }
+                }
+            }
+        } else {
+            duckFactor = 0f
+            c.volume = 0f
+            c.play()
+            duckJob = scope.launch {
+                animateDuck(c, 0f, 1f, DUCK_MS)
+            }
+        }
+    }
+
+    private suspend fun animateDuck(c: MediaController, from: Float, to: Float, durationMs: Long) {
+        val steps = 9
+        val stepMs = (durationMs / steps).coerceAtLeast(16L)
+        for (step in 1..steps) {
+            if (!currentCoroutineContext().isActive) return
+            duckFactor = from + (to - from) * (step.toFloat() / steps)
+            c.volume = fadeFactor(c) * duckFactor
+            delay(stepMs)
+        }
+        duckFactor = to
+        c.volume = fadeFactor(c) * duckFactor
     }
 
     fun seekTo(ms: Long) {
         val c = controller ?: return
         val duration = c.duration
         val target = if (duration > 0) ms.coerceIn(0, duration) else ms.coerceAtLeast(0)
+        if (target == 0L) fadingIn = true
         c.seekTo(target)
         _state.update { it.copy(positionMs = target.coerceAtLeast(0)) }
     }
@@ -291,12 +333,19 @@ class PlaybackController(context: Context) {
     private fun clearPlayback(keepRepeatSettings: Boolean) {
         loadJob?.cancel()
         loadJob = null
+        duckJob?.cancel()
+        duckJob = null
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadedUri = null
+        duckFactor = 1f
         loadGeneration++
         consecutiveMissing = 0
         shuffleVisited.clear()
         contextTracks = emptyList()
         refillCursor = 0
         controller?.stop()
+        controller?.volume = 1f
         fadingIn = false
         _state.update { old ->
             if (keepRepeatSettings) PlaybackState(repeatMode = old.repeatMode, shuffle = old.shuffle)
@@ -363,27 +412,31 @@ class PlaybackController(context: Context) {
             else Player.REPEAT_MODE_OFF
     }
 
-    private fun applyFade(c: MediaController) {
+    private fun fadeFactor(c: MediaController): Float {
         val fadeMs = fadeSeconds * 1000L
         if (fadeMs <= 0) {
-            c.volume = 1f
             fadingIn = false
-            return
+            return 1f
         }
         val dur = c.duration
         val pos = c.currentPosition
         if (dur <= 0 || dur > 24 * 60 * 60 * 1000L) {
-            c.volume = 1f
-            fadingIn = false
-            return
+            // Dauer noch unbekannt: Einblenden nicht abbrechen (sonst
+            // springt die Lautstaerke sofort auf 1 und der Balken wirkt wirkungslos).
+            return if (fadingIn) 0f else 1f
         }
+        val effectiveFadeMs = minOf(fadeMs, (dur / 2).coerceAtLeast(1L))
         val volume = when {
-            fadingIn && pos < fadeMs -> pos.toFloat() / fadeMs
-            pos > dur - fadeMs -> (dur - pos).toFloat() / fadeMs
+            fadingIn && pos < effectiveFadeMs -> pos.toFloat() / effectiveFadeMs
+            pos > dur - effectiveFadeMs -> (dur - pos).toFloat() / effectiveFadeMs
             else -> 1f
         }.coerceIn(0f, 1f)
-        if (pos >= fadeMs) fadingIn = false
-        c.volume = volume
+        if (pos >= effectiveFadeMs) fadingIn = false
+        return volume
+    }
+
+    private fun applyFade(c: MediaController) {
+        c.volume = fadeFactor(c) * duckFactor
     }
 
     private fun loadCurrent() {
@@ -406,7 +459,8 @@ class PlaybackController(context: Context) {
         }
         val playbackContextId = s.contextId
         loadJob = scope.launch {
-            val mediaUri = withContext(Dispatchers.IO) {
+            val cached = preloadedUri?.takeIf { it.first == track.filename }?.second
+            val mediaUri = cached ?: withContext(Dispatchers.IO) {
                 StorageManager.resolveAudioUri(appContext, track.filename)
             }
             if (generation != loadGeneration) return@launch
@@ -423,7 +477,28 @@ class PlaybackController(context: Context) {
             consecutiveMissing = 0
             _state.update { it.copy(isBuffering = false) }
             onTrackPlaybackStarted?.invoke(track, playbackContextId)
-            startPlayback(c, mediaUri)
+            startPlayback(c, mediaUri, track)
+            preloadNext()
+        }
+    }
+
+    /** Loest die URI des naechsten Titels im Hintergrund auf (sequentiell). */
+    private fun preloadNext() {
+        preloadJob?.cancel()
+        val s = _state.value
+        if (s.shuffle || s.queue.isEmpty()) return
+        val nextIndex = when {
+            s.queueIndex + 1 in s.queue.indices -> s.queueIndex + 1
+            s.repeatMode != PlaybackState.Repeat.OFF -> 0
+            else -> return
+        }
+        val nextTrack = s.queue[nextIndex]
+        if (preloadedUri?.first == nextTrack.filename) return
+        preloadJob = scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                StorageManager.resolveAudioUri(appContext, nextTrack.filename)
+            } ?: return@launch
+            preloadedUri = nextTrack.filename to uri
         }
     }
 
@@ -449,8 +524,23 @@ class PlaybackController(context: Context) {
         loadCurrent()
     }
 
-    private fun startPlayback(c: MediaController, uri: String) {
-        c.setMediaItem(MediaItem.fromUri(uri))
+    private fun startPlayback(c: MediaController, uri: String, track: Track) {
+        duckJob?.cancel()
+        duckJob = null
+        duckFactor = 1f
+        // Metadaten inkl. Cover setzen: Die Android-Benachrichtigung und der
+        // Sperrbildschirm zeigen damit Titel, Interpret und Lied-Cover.
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setArtworkUri(track.coverUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) })
+            .build()
+        c.setMediaItem(
+            MediaItem.Builder()
+                .setUri(uri)
+                .setMediaMetadata(metadata)
+                .build()
+        )
         applyPlayerRepeatMode()
         fadingIn = true
         c.volume = if (fadeSeconds > 0) 0f else 1f
@@ -470,6 +560,8 @@ class PlaybackController(context: Context) {
     private fun advanceAutomatically() {
         val s = _state.value
         if (s.repeatMode == PlaybackState.Repeat.ONE) {
+            fadingIn = true
+            controller?.volume = if (fadeSeconds > 0) 0f else 1f
             controller?.seekTo(0)
             controller?.play()
             return
@@ -500,5 +592,10 @@ class PlaybackController(context: Context) {
             return s.queue.indices.filter { it != s.queueIndex }.random()
         }
         return QueueLogic.nextSequentialIndex(s.queue.size, s.queueIndex, repeatAll)
+    }
+
+    private companion object {
+        /** Dauer des weichen Aus-/Einblendens bei Pause/Play (max. 1 s). */
+        const val DUCK_MS = 450L
     }
 }

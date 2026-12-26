@@ -282,3 +282,54 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    frischer Release-Installation: Audio-Dialog → Allow → Benachrichtigungs-
    Dialog → Allow → Scan findet 4 Songs; Playlist, Wiedergabe, Warteschlange,
    Mini-Player und yt-dlp-Suche (15 Treffer) im R8-Release funktionieren.
+
+## Runde 4: v1.6.1 – Formate, Audio-Feinschliff, Cover, weniger Text (26.12.2026)
+
+1. **Nur MP3/WAV/FLAC:** Das Format „Original“ wurde aus Auswahl, Konverter
+   und Speicherlogik entfernt. Gespeicherte alte Werte („ORIGINAL“) fallen
+   auf MP3 zurück. Die Auswahl heißt jetzt kurz „MP3“ statt „MP3 (320 kbps)“.
+2. **Standardformat:** In den Einstellungen (vor dem EQ) steht jetzt
+   „Standardformat“ mit Keines / MP3 / WAV / FLAC; vorausgewählt ist MP3.
+   Nur bei „Keines“ erscheint ein Dialog mit den drei Formaten – einmal pro
+   Playlist-Import bzw. einmal pro Einzelsong; die Wahl wird neues
+   Standardformat, danach wird nicht mehr gefragt.
+3. **Überblendung repariert:** Der vorhandene Balken (0–10 s) wirkte nicht,
+   weil die Einblendung bei noch unbekannter Dauer sofort auf volle
+   Lautstärke sprang. Jetzt bleibt sie bis zur bekannten Dauer auf 0,
+   kurze Titel nutzen eine auf die halbe Dauer begrenzte Fade-Zeit, der
+   nächste Titel wird voraufgelöst (kleinere Lücke) und Wiederholung
+   blendet ebenfalls ein.
+4. **Bassverstärkung unabhängig und stärker:** Der Bassregler wirkt jetzt
+   auch bei ausgeschaltetem EQ (vorher komplett wirkungslos) und geht bis
+   +18 dB statt +12 dB (mit Clipping-Schutz im DSP wie bisher).
+5. **Ducking:** Pause blendet in 450 ms aus und pausiert dann; Play
+   blendet in 450 ms wieder ein (max. 1 s wie gewünscht), abgebrochen bei
+   schnellem Gegentippen.
+6. **Cover:** Playlists ohne eigenes Cover zeigen das Cover des ersten
+   Songs (`Playlist.displayCoverUrl`, Unit-getestet); importierte Playlists
+   behalten ihr eigenes Cover. Beim Laden jedes Titels werden Titel,
+   Interpret und Cover als Media-Metadaten gesetzt, damit Benachrichtigung
+   und Sperrbildschirm das Lied-Cover anzeigen können.
+7. **Weniger Text, Protokolle versteckt:** Home-Untertitel, „Songs (x)“-
+   Kopf samt Satz darunter, Format-/Datumszeile in der Playlist und lange
+   Erklärtexte (Musikordner, Scan, Suche, Download-Ziel, EQ, Queue) sind
+   entfernt. Das Download-Protokoll erscheint nur noch als Zeile mit
+   Pfeil-nach-unten-Icon und öffnet ein Popup.
+8. **Player:** Farbiger Verlauf (Orange-Akzent aus dem Theme), orange
+   Play/Pause und Slider; Wischen auf dem Cover nach links öffnet die
+   Bearbeitung der aktuellen Playlist. Die Hinweistexte unten im Player
+   sind entfernt.
+9. **Verifikation:** `quality_check --mode quick` und `--mode android`
+   grün. Neue/geänderte Unit-Tests: Bass auch ohne EQ, Playlist-Cover.
+   Emulator-Durchlauf (API 37, frische Installation): Berechtigungen
+   nacheinander, Home ohne Untertitel, Standardformat-Karte ohne
+   „Original“, Format-Dialog bei „Keines“ (Playlist & Standardwechsel),
+   kein Dialog bei gesetztem Standard, Playlist anlegen/füllen, Cover des
+   ersten Songs in Liste, Player-Wisch zur Playlist-Bearbeitung,
+   Ducking Pause/Play, Protokoll-Popup, MediaSession-Metadaten und
+   Benachrichtigung vorhanden; Screenshots von Liste und Player geprüft.
+   Externe Grenze bleibt: YouTube-Bot-Check („Sign in to confirm you're
+   not a bot“) kann yt-dlp-Downloads blockieren – Fehlermeldung sichtbar,
+   keine Umgehung.
+10. **Release:** Version `1.6.1` (`versionCode 9`), GitHub-Release
+    `v1.6.1` mit Debug- und Release-APK.

@@ -52,7 +52,6 @@ import com.example.playlistsync.player.AudioFx
 import com.example.playlistsync.player.TenBandEqSpec
 import com.example.playlistsync.ui.home.HomeViewModel
 import com.example.playlistsync.ui.theme.AppleSectionHeader
-import com.example.playlistsync.ui.theme.formatEpoch
 import kotlin.math.roundToInt
 
 /**
@@ -96,13 +95,6 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Alle Songs liegen in einem gemeinsamen Ordner; die Playlist-Zuordnung bleibt in der App. " +
-                    "Ein Ordnerwechsel lässt deine Playlists erhalten und scannt sofort neu.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             Spacer(Modifier.height(10.dp))
             OutlinedButton(onClick = onPickStorageFolder, modifier = Modifier.fillMaxWidth()) {
                 Text("Musikordner ändern")
@@ -136,19 +128,6 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "Zuletzt geprüft: ${formatEpoch(state.scannedAt)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Inklusive Unterordner und MP3, WAV, FLAC, M4A, AAC, OGG, Opus und WebM. " +
-                    "Der Scan läuft beim App-Start automatisch.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onRescan,
@@ -161,18 +140,21 @@ fun SettingsScreen(
 
         // --- Download-Format ----------------------------------------------
         SettingsCard {
-            Text("Download-Format", style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "Standard für neue Playlists und Einzelsongs.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("Standardformat", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                FilterChip(
+                    selected = state.selectedFormat == null,
+                    onClick = { viewModel.onFormatSelected(null) },
+                    label = { Text("Keines") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                )
                 AudioFormat.entries.forEach { format ->
                     FilterChip(
                         selected = state.selectedFormat == format,
@@ -223,14 +205,6 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Equalizer", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        if (fx.enabled)
-                            "10 Bänder · 31 Hz bis 16 kHz · ±12 dB"
-                        else
-                            "Aus – zum Anpassen einschalten",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
                 Switch(checked = fx.enabled, onCheckedChange = viewModel::onEqEnabled)
             }
@@ -319,7 +293,7 @@ fun SettingsScreen(
                 Text(
                     "${fx.bassStrength / 10} %",
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (fx.enabled) MaterialTheme.colorScheme.primary
+                    color = if (fx.bassStrength > 0) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -329,22 +303,10 @@ fun SettingsScreen(
                     viewModel.onBassChanged(((raw / 10f).roundToInt() * 10).coerceIn(0, 1000))
                 },
                 valueRange = 0f..1000f,
-                enabled = fx.enabled,
                 modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                "Der Software-Equalizer wirkt auf alle Songs – auch auf heruntergeladene Dateien.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        Text(
-            "Alle Einstellungen werden nur lokal auf diesem Gerät gespeichert.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth()
-        )
         Spacer(Modifier.height(16.dp))
     }
 }

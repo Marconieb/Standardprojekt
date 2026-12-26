@@ -66,8 +66,27 @@ enum class AppTab(val label: String) {
     SETTINGS("Einstellungen")
 }
 
+/** Wartende Playlist-Import-Anfrage, bis ein Downloadformat gewählt wurde. */
+data class PendingImportRequest(
+    val sourceName: String,
+    val playlistId: String,
+    val source: PlaylistSource,
+    val rawLink: String,
+    val addToHistory: Boolean
+)
+
+/** Wartender Einzelsong-Download, bis ein Downloadformat gewählt wurde. */
+data class PendingSingleDownload(
+    val candidate: MatchScorer.Candidate,
+    val targetPlaylistId: String?,
+    val newPlaylistName: String?
+)
+
 data class HomeUiState(
-    val selectedFormat: AudioFormat = AudioFormat.MP3,
+    /** Standardformat; null = "Keines" (bei jedem Download einmal fragen). */
+    val selectedFormat: AudioFormat? = AudioFormat.MP3,
+    val pendingImport: PendingImportRequest? = null,
+    val pendingSingleDownload: PendingSingleDownload? = null,
     val storageFolder: String = "",
     val storageIsCustom: Boolean = false,
     val hasStorageFolder: Boolean = true,
@@ -398,9 +417,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPlaylist(playlistId: String) {
+        if (_uiState.value.playlists.none { it.id == playlistId }) return
         _uiState.update {
-            it.copy(detailPlaylistId = playlistId, tab = AppTab.LIBRARY, showQueue = false)
+            it.copy(
+                detailPlaylistId = playlistId,
+                tab = AppTab.LIBRARY,
+                showQueue = false,
+                showPlayer = false
+            )
         }
+    }
+
+    /** Wisch im Player: Bearbeitung der Playlist öffnen, aus der gespielt wird. */
+    fun onOpenPlaylistFromPlayer() {
+        val playlistId = playback.state.value.contextId
+        if (playlistId.isBlank()) return
+        openPlaylist(playlistId)
     }
 
     fun closeDetail() {
@@ -609,7 +641,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(detailPlaylistId = null, showQueue = false, showPlayer = false)
         }
-        startImport(link.source, link.playlistId, source, rawLink)
+        val format = _uiState.value.selectedFormat
+        if (format == null) {
+            _uiState.update {
+                it.copy(
+                    pendingImport = PendingImportRequest(link.source, link.playlistId, source, rawLink, true)
+                )
+            }
+            return
+        }
+        startImport(link.source, link.playlistId, source, rawLink, format = format)
     }
 
     /**
@@ -620,12 +661,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (!playlist.isImported) throw IllegalArgumentException("Nur importierte Playlists koennen abgeglichen werden.")
         val sourceId = playlist.sourcePlaylistId?.takeIf { it.isNotBlank() } ?: return
         val source: PlaylistSource = if (playlist.source == "deezer") DeezerRepository else SpotifyRepository
+        val format = _uiState.value.selectedFormat
+        if (format == null) {
+            _uiState.update {
+                it.copy(
+                    pendingImport = PendingImportRequest(playlist.source, sourceId, source, "", false)
+                )
+            }
+            return
+        }
         startImport(
             sourceName = playlist.source,
             playlistId = sourceId,
             source = source,
             rawLink = "",
-            addToHistory = false
+            addToHistory = false,
+            format = format
         )
     }
 
@@ -646,7 +697,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         playlistId: String,
         source: PlaylistSource,
         rawLink: String,
-        addToHistory: Boolean = true
+        addToHistory: Boolean = true,
+        format: AudioFormat
     ) {
         val history = if (addToHistory) {
             (_uiState.value.searchHistory.filterNot { it.equals(rawLink, ignoreCase = true) } + rawLink)
@@ -680,7 +732,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         source = source,
                         playlistId = playlistId,
                         sourceName = sourceName,
-                        format = _uiState.value.selectedFormat
+                        format = format
                     ) { event -> appendEvent(event) }
                 }
             } catch (e: CancellationException) {
@@ -746,6 +798,26 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(errorMessage = "Ziel-Playlist wurde nicht gefunden.") }
             return
         }
+        val format = _uiState.value.selectedFormat
+        if (format == null) {
+            _uiState.update {
+                it.copy(
+                    pendingSingleDownload = PendingSingleDownload(
+                        candidate, targetPlaylistId, trimmedNewName
+                    )
+                )
+            }
+            return
+        }
+        startSingleDownload(candidate, targetPlaylistId, trimmedNewName, format)
+    }
+
+    private fun startSingleDownload(
+        candidate: MatchScorer.Candidate,
+        targetPlaylistId: String?,
+        trimmedNewName: String?,
+        format: AudioFormat
+    ) {
         _uiState.update {
             it.copy(
                 isBusy = true,
@@ -767,7 +839,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     PlaylistSyncManager.downloadCandidate(
                         context = app,
                         candidate = candidate,
-                        format = _uiState.value.selectedFormat
+                        format = format
                     ) { event -> appendEvent(event) }
                 }
                 downloaded = track
@@ -834,9 +906,46 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Einstellungen ----------------------------------------------------------
 
-    fun onFormatSelected(format: AudioFormat) {
-        prefs().edit().putString(KEY_DEFAULT_FORMAT, format.name).apply()
+    fun onFormatSelected(format: AudioFormat?) {
+        prefs().edit()
+            .putString(KEY_DEFAULT_FORMAT, format?.name ?: "NONE")
+            .apply()
         _uiState.update { it.copy(selectedFormat = format) }
+    }
+
+    /**
+     * Format im Dialog gewählt: wird neues Standardformat, danach wird
+     * nicht mehr gefragt (bis in den Einstellungen wieder „Keines“ steht).
+     */
+    fun onDownloadFormatChosen(format: AudioFormat) {
+        onFormatSelected(format)
+        val import = _uiState.value.pendingImport
+        val single = _uiState.value.pendingSingleDownload
+        _uiState.update { it.copy(pendingImport = null, pendingSingleDownload = null) }
+        when {
+            import != null -> startImport(
+                sourceName = import.sourceName,
+                playlistId = import.playlistId,
+                source = import.source,
+                rawLink = import.rawLink,
+                addToHistory = import.addToHistory,
+                format = format
+            )
+            single != null -> {
+                if (!_uiState.value.isBusy) {
+                    startSingleDownload(
+                        single.candidate,
+                        single.targetPlaylistId,
+                        single.newPlaylistName,
+                        format
+                    )
+                }
+            }
+        }
+    }
+
+    fun onDownloadFormatDismissed() {
+        _uiState.update { it.copy(pendingImport = null, pendingSingleDownload = null) }
     }
 
     fun onFadeEnabled(enabled: Boolean) {
@@ -959,8 +1068,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun prefs() = app.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
 
-    private fun loadDefaultFormat(): AudioFormat {
+    private fun loadDefaultFormat(): AudioFormat? {
         val stored = prefs().getString(KEY_DEFAULT_FORMAT, null)
+        if (stored == "NONE") return null
+        // Kein Eintrag oder altes "ORIGINAL": Standard ist MP3.
         return AudioFormat.entries.firstOrNull { it.name == stored } ?: AudioFormat.MP3
     }
 }

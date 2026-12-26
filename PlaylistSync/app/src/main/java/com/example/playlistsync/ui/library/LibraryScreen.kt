@@ -122,16 +122,7 @@ fun LibraryScreen(
         }
 
         when {
-            state.playlists.isEmpty() -> item {
-                Text(
-                    "Noch keine Playlist gesichert. Erstelle oben eine leere Playlist oder " +
-                        "importiere in der Suche einen Spotify-/Deezer-Link.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp)
-                )
-            }
+            state.playlists.isEmpty() -> item { Spacer(Modifier.height(4.dp)) }
             visible.isEmpty() -> item {
                 Text(
                     "Keine Playlist passt zu \"${filter.trim()}\".",
@@ -161,7 +152,7 @@ private fun LibraryRow(playlist: Playlist, onOpen: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CoverThumb(playlist.coverUrl, size = 52.dp)
+            CoverThumb(playlist.displayCoverUrl, size = 52.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

@@ -1,6 +1,9 @@
 package com.example.playlistsync.ui.player
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,17 +27,22 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +54,7 @@ import com.example.playlistsync.ui.theme.CoverThumb
  * Vollbild-Player: Cover, Titel/Interpret, Seekbar, Vor/Zurueck,
  * Play/Pause, Dauerschleife (Repeat), Shuffle sowie Zugriff auf die
  * Warteschlange und das Hinzufuegen lokaler Titel.
+ * Wischen auf dem Cover nach links oeffnet die Playlist-Bearbeitung.
  */
 @Composable
 fun PlayerScreen(
@@ -53,12 +62,27 @@ fun PlayerScreen(
     controller: PlaybackController,
     onClose: () -> Unit,
     onOpenQueue: () -> Unit,
-    onAddTrack: () -> Unit
+    onAddTrack: () -> Unit,
+    onOpenPlaylist: () -> Unit = {}
 ) {
+    var swipeTotal by remember(playback.track?.filename, playback.queueIndex) {
+        mutableFloatStateOf(0f)
+    }
+    var swipeTriggered by remember(playback.track?.filename, playback.queueIndex) {
+        mutableStateOf(false)
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            MaterialTheme.colorScheme.background
+                        )
+                    )
+                )
                 .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -92,7 +116,26 @@ fun PlayerScreen(
             }
 
             Spacer(Modifier.height(28.dp))
-            CoverThumb(playback.track?.coverUrl, size = 280.dp)
+            Box(
+                modifier = Modifier.pointerInput(playback.track?.filename, playback.queueIndex) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            swipeTotal = 0f
+                            swipeTriggered = false
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            swipeTotal += dragAmount
+                            if (swipeTotal < -160f && !swipeTriggered) {
+                                swipeTriggered = true
+                                onOpenPlaylist()
+                            }
+                        }
+                    )
+                }
+            ) {
+                CoverThumb(playback.track?.coverUrl, size = 280.dp)
+            }
             Spacer(Modifier.height(24.dp))
 
             Text(
@@ -124,6 +167,10 @@ fun PlayerScreen(
                     drag?.let { controller.seekTo((it * duration).toLong()) }
                     drag = null
                 },
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primaryContainer,
+                    activeTrackColor = MaterialTheme.colorScheme.primary
+                ),
                 modifier = Modifier.fillMaxWidth()
             )
             Row(
@@ -158,6 +205,10 @@ fun PlayerScreen(
                 }
                 FilledIconButton(
                     onClick = controller::togglePlayPause,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                     modifier = Modifier.size(64.dp)
                 ) {
                     Icon(
@@ -188,16 +239,6 @@ fun PlayerScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            Text(
-                when (playback.repeatMode) {
-                    PlaybackState.Repeat.OFF -> if (playback.shuffle) "Zufallswiedergabe an" else ""
-                    PlaybackState.Repeat.ALL -> "Playlist wird wiederholt" + if (playback.shuffle) " · Zufall" else ""
-                    else -> "Song in Dauerschleife" + if (playback.shuffle) " · Zufall" else ""
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.playlistsync.R
+import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.ui.detail.PlaylistDetailScreen
 import com.example.playlistsync.ui.home.AppTab
@@ -183,7 +184,6 @@ fun AppRoot(viewModel: HomeViewModel) {
                         playlist = detail,
                         localTracks = state.localTracks,
                         isBusy = state.isBusy,
-                        selectedFormat = state.selectedFormat,
                         progressCurrent = state.progressCurrent,
                         progressTotal = state.progressTotal,
                         currentSong = state.currentSong,
@@ -279,7 +279,8 @@ fun AppRoot(viewModel: HomeViewModel) {
                 controller = viewModel.playback,
                 onClose = { viewModel.onShowPlayer(false) },
                 onOpenQueue = { viewModel.onOpenQueue() },
-                onAddTrack = { showAddTrackDialog = true }
+                onAddTrack = { showAddTrackDialog = true },
+                onOpenPlaylist = { viewModel.onOpenPlaylistFromPlayer() }
             )
         }
 
@@ -302,6 +303,33 @@ fun AppRoot(viewModel: HomeViewModel) {
                 onAdd = { track, index ->
                     showAddTrackDialog = false
                     viewModel.onQueueInsert(track, index)
+                }
+            )
+        }
+
+        // Format-Dialog: nur wenn in den Einstellungen "Keines" als
+        // Standardformat eingestellt ist. Einmal pro Download-Vorgang.
+        if (state.pendingImport != null || state.pendingSingleDownload != null) {
+            AlertDialog(
+                onDismissRequest = { viewModel.onDownloadFormatDismissed() },
+                title = { Text("Format wählen") },
+                text = {
+                    Column {
+                        AudioFormat.entries.forEach { format ->
+                            TextButton(
+                                onClick = { viewModel.onDownloadFormatChosen(format) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(format.label)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.onDownloadFormatDismissed() }) {
+                        Text("Abbrechen")
+                    }
                 }
             )
         }
