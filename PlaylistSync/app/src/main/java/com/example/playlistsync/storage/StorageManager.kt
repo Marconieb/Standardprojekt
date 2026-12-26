@@ -363,6 +363,52 @@ object StorageManager {
             }
         }.getOrNull()
 
+    /**
+     * MediaStore-URI einer Datei im Standardordner (fuer
+     * `MediaStore.createDeleteRequest`, wenn die Datei nicht der App gehoert
+     * und direktes Loeschen scheitert). Null bei SAF-Ordner oder unbekannter Datei.
+     */
+    fun mediaItemUri(context: Context, filename: String): Uri? {
+        val app = context.applicationContext
+        if (getCustomTreeUri(app) != null) return null
+        val displayName = filename.substringAfterLast('/')
+        val subDir = filename.substringBeforeLast('/', "")
+        val relativePath = mediaRelativePrefix() + if (subDir.isEmpty()) "" else "$subDir/"
+        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        fun queryBy(selection: String, args: Array<String>): Uri? =
+            runCatching {
+                app.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.RELATIVE_PATH),
+                    selection,
+                    args,
+                    null
+                )?.use { c ->
+                    var found: Uri? = null
+                    val relIdx = c.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                    while (c.moveToNext()) {
+                        val rel = if (relIdx >= 0) c.getString(relIdx).orEmpty() else relativePath
+                        if (rel == relativePath || rel.startsWith(relativePath)) {
+                            found = ContentUris.withAppendedId(collection, c.getLong(0))
+                            break
+                        }
+                    }
+                    found
+                }
+            }.onFailure { e ->
+                android.util.Log.d(
+                    "DeleteFlow",
+                    "mediaItemUri query fehler (${e.javaClass.simpleName}: ${e.message})"
+                )
+            }.getOrNull()
+        // Erst exakt ueber Name+Pfad, dann nur ueber den Namen und Pfad pruefen
+        // (der gespeicherte RELATIVE_PATH variiert je nach Android-Version).
+        return queryBy(
+            "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} = ?",
+            arrayOf(displayName, relativePath)
+        ) ?: queryBy(MediaStore.Audio.Media.DISPLAY_NAME + " = ?", arrayOf(displayName))
+    }
+
     /** Loescht eine Datei aus dem aktiven Musikordner (nur genutzt fuer Aufraeumen; Playlists bleiben). */
     suspend fun deleteAudioFile(context: Context, filename: String): Boolean = withContext(Dispatchers.IO) {
         val app = context.applicationContext
@@ -379,6 +425,11 @@ object StorageManager {
         val displayName = filename.substringAfterLast('/')
         val subDir = filename.substringBeforeLast('/', "")
         val relativePath = mediaRelativePrefix() + if (subDir.isEmpty()) "" else "$subDir/"
+        // Direkter Weg ueber die MediaStore-URI (fuer app-eigene Dateien).
+        mediaItemUri(app, filename)?.let { uri ->
+            val rows = runCatching { app.contentResolver.delete(uri, null, null) }.getOrDefault(0)
+            if (rows > 0) return@withContext true
+        }
         runCatching {
             val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             val resolver = app.contentResolver

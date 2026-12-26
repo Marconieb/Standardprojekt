@@ -1,5 +1,8 @@
 package com.example.playlistsync.model
 
+/** Virtuelle Playlist mit allen lokalen Songs (nicht persistiert). */
+const val ALL_SONGS_PLAYLIST_ID = "__all_songs__"
+
 /** Zielformat fuer Downloads: nur MP3, WAV und FLAC. */
 enum class AudioFormat(val extension: String, val label: String) {
     MP3("mp3", "MP3"),

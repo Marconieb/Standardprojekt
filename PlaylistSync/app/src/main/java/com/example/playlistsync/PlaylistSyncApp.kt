@@ -15,5 +15,9 @@ class PlaylistSyncApp : Application() {
         if (!Python.isStarted()) {
             Python.start(AndroidPlatform(this))
         }
+        // Controller sofort initialisieren: Sein Broadcast-Empfaenger fuehrt
+        // die Vor/Zurueck-Befehle aus der Benachrichtigung (Sperrbildschirm)
+        // aus - auch wenn nur der Service den Prozess neu gestartet hat.
+        playback
     }
 }

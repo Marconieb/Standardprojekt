@@ -1,7 +1,10 @@
 package com.example.playlistsync.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +37,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -46,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.player.PlaybackController
 import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.ui.theme.CoverThumb
@@ -53,7 +59,8 @@ import com.example.playlistsync.ui.theme.CoverThumb
 /**
  * Vollbild-Player: Cover, Titel/Interpret, Seekbar, Vor/Zurueck,
  * Play/Pause, Dauerschleife (Repeat), Shuffle sowie Zugriff auf die
- * Warteschlange und das Hinzufuegen lokaler Titel.
+ * Warteschlange. Das "+" oeffnet "Hinzufügen zu Playlist" mit den vom
+ * Nutzer erstellten Playlists als Auswahl fuer den aktuellen Titel.
  * Wischen auf dem Cover nach links oeffnet die Playlist-Bearbeitung.
  */
 @Composable
@@ -62,9 +69,11 @@ fun PlayerScreen(
     controller: PlaybackController,
     onClose: () -> Unit,
     onOpenQueue: () -> Unit,
-    onAddTrack: () -> Unit,
-    onOpenPlaylist: () -> Unit = {}
+    onOpenPlaylist: () -> Unit = {},
+    playlists: List<Playlist> = emptyList(),
+    onAddToPlaylist: (String) -> Unit = {}
 ) {
+    var showAddToPlaylist by remember { mutableStateOf(false) }
     var swipeTotal by remember(playback.track?.filename, playback.queueIndex) {
         mutableFloatStateOf(0f)
     }
@@ -104,8 +113,8 @@ fun PlayerScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onAddTrack) {
-                    Icon(Icons.Filled.Add, contentDescription = "Titel zur Warteschlange hinzufügen")
+                IconButton(onClick = { showAddToPlaylist = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = "Hinzufügen zu Playlist")
                 }
                 IconButton(onClick = onOpenQueue) {
                     Icon(
@@ -240,6 +249,68 @@ fun PlayerScreen(
             }
 
         }
+    }
+
+    if (showAddToPlaylist) {
+        AlertDialog(
+            onDismissRequest = { showAddToPlaylist = false },
+            title = { Text("Hinzufügen zu Playlist") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                ) {
+                    val trackLabel = listOfNotNull(
+                        playback.track?.title?.takeIf { it.isNotBlank() },
+                        playback.track?.artist?.takeIf { it.isNotBlank() }
+                    ).joinToString(" – ")
+                    if (trackLabel.isNotBlank()) {
+                        Text(
+                            trackLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (playlists.isEmpty()) {
+                        Text(
+                            "Noch keine Playlists erstellt. Erstelle zuerst eine Playlist unter „Playlists“.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    } else {
+                        playlists.forEach { playlist ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showAddToPlaylist = false
+                                        onAddToPlaylist(playlist.id)
+                                    }
+                                    .padding(vertical = 10.dp)
+                            ) {
+                                Text(
+                                    playlist.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${playlist.tracks.size} Titel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showAddToPlaylist = false }) { Text("Abbrechen") }
+            }
+        )
     }
 }
 

@@ -2,7 +2,11 @@
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.playlistsync.PlaylistSyncApp
@@ -10,6 +14,7 @@ import com.example.playlistsync.deezer.DeezerRepository
 import com.example.playlistsync.download.MatchScorer
 import com.example.playlistsync.download.YtDlpBridge
 import com.example.playlistsync.storage.AppDataOps
+import com.example.playlistsync.model.ALL_SONGS_PLAYLIST_ID
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.model.LastPlayed
 import com.example.playlistsync.model.LibraryTrack
@@ -49,6 +54,14 @@ private const val KEY_EQ_PRESET = "eq_preset"
 private const val KEY_EQ_BASS = "eq_bass"
 private const val KEY_EQ_BANDS = "eq_bands"
 
+/** Internet vorhanden? (aktives Netz mit INTERNET-Faehigkeit) */
+private fun isOnline(context: Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
 // Legacy-Schluessel frueherer Versionen (Konto/Login) werden beim Start entfernt.
 private const val LEGACY_PROFILE_EMAIL = "profile_email"
 private const val LEGACY_PROFILE_PICTURE = "profile_picture"
@@ -65,6 +78,12 @@ enum class AppTab(val label: String) {
     PROFILE("Profil"),
     SETTINGS("Einstellungen")
 }
+
+/** Wartende System-Loeschbestaetigung (Android-Dialog) fuer eine Datei. */
+data class PendingSystemDelete(
+    val filename: String,
+    val uris: List<Uri>
+)
 
 /** Wartende Playlist-Import-Anfrage, bis ein Downloadformat gewählt wurde. */
 data class PendingImportRequest(
@@ -87,6 +106,12 @@ data class HomeUiState(
     val selectedFormat: AudioFormat? = AudioFormat.MP3,
     val pendingImport: PendingImportRequest? = null,
     val pendingSingleDownload: PendingSingleDownload? = null,
+    /** Virtuelle Bibliotheks-Playlist mit allen lokalen Songs. */
+    val showAllSongs: Boolean = false,
+    /** Kein Internet: Suche zeigt nur heruntergeladene Songs. */
+    val isOffline: Boolean = false,
+    /** Datei loeschen wird gerade per Android-Systemdialog bestaetigt. */
+    val pendingSystemDelete: PendingSystemDelete? = null,
     val storageFolder: String = "",
     val storageIsCustom: Boolean = false,
     val hasStorageFolder: Boolean = true,
@@ -120,6 +145,14 @@ data class HomeUiState(
     /** Aktuell geöffnete Playlist (Detail-Overlay), abgeleitet aus [detailPlaylistId]. */
     val detailPlaylist: Playlist?
         get() = detailPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } }
+
+    /** Alle lokalen Songs als virtuelle Playlist (Bibliothek). */
+    val allSongsPlaylist: Playlist
+        get() = Playlist(
+            id = ALL_SONGS_PLAYLIST_ID,
+            name = "Alle Songs",
+            tracks = localTracks.map { it.toTrack() }
+        )
 }
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -129,6 +162,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(
         HomeUiState(
             selectedFormat = loadDefaultFormat(),
+            isOffline = !isOnline(application),
             profileName = prefs().getString(KEY_PROFILE_NAME, null),
             storageFolder = StorageManager.currentFolderDisplayPath(application),
             storageIsCustom = StorageManager.hasCustomFolder(application)
@@ -144,6 +178,29 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private var scanJob: Job? = null
     private var transientJob: Job? = null
     private var syncCancelled = false
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = updateOffline()
+        override fun onLost(network: Network) = updateOffline()
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+            updateOffline()
+    }
+
+    private fun updateOffline() {
+        val offline = !isOnline(app)
+        Log.d("OfflineFlow", "updateOffline offline=$offline")
+        _uiState.update { state ->
+            if (state.isOffline == offline) state else state.copy(isOffline = offline)
+        }
+    }
+
+    override fun onCleared() {
+        runCatching {
+            app.getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(networkCallback)
+        }
+        super.onCleared()
+    }
 
     init {
         // Gespeicherte Audio-Einstellungen anwenden.
@@ -182,6 +239,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             showTransient("Datei fehlt: $name – nächster Titel wird gespielt.")
         }
 
+        runCatching {
+            app.getSystemService(ConnectivityManager::class.java)
+                ?.registerDefaultNetworkCallback(networkCallback)
+        }
+        updateOffline()
+
         restorePlaylistsAndLastPlayed()
         scanLibrary()
     }
@@ -195,7 +258,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val last = data.lastPlayed ?: return@launch
             if (last.trackId.isBlank()) return@launch
             val contextPlaylist = data.playlists.firstOrNull { it.id == last.contextId }
-            val contextTracks = contextPlaylist?.tracks.orEmpty()
+            val contextTracks = if (last.contextId == ALL_SONGS_PLAYLIST_ID) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        StorageManager.scanAudioFiles(app).files
+                            .map { LocalLibrary.buildTrack(it, data.trackMeta) }
+                            .map { it.toTrack() }
+                    }.getOrDefault(emptyList())
+                }
+            } else {
+                contextPlaylist?.tracks.orEmpty()
+            }
             val lastTrack = contextTracks.firstOrNull { it.id == last.trackId || it.filename == last.trackId }
                 ?: data.playlists.asSequence()
                     .flatMap { it.tracks.asSequence() }
@@ -219,7 +292,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val data = withContext(Dispatchers.IO) { AppPlaylistStore.load(app) }
             val contextPlaylist = data.playlists.firstOrNull { it.id == last.contextId }
-            val contextTracks = contextPlaylist?.tracks.orEmpty()
+            val contextTracks = if (last.contextId == ALL_SONGS_PLAYLIST_ID) {
+                _uiState.value.localTracks.map { it.toTrack() }
+            } else {
+                contextPlaylist?.tracks.orEmpty()
+            }
             val lastTrack = contextTracks.firstOrNull { it.id == last.trackId || it.filename == last.trackId }
                 ?: data.playlists.asSequence()
                     .flatMap { it.tracks.asSequence() }
@@ -417,13 +494,147 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPlaylist(playlistId: String) {
+        if (playlistId == ALL_SONGS_PLAYLIST_ID) {
+            openAllSongs()
+            return
+        }
         if (_uiState.value.playlists.none { it.id == playlistId }) return
         _uiState.update {
             it.copy(
                 detailPlaylistId = playlistId,
                 tab = AppTab.LIBRARY,
                 showQueue = false,
+                showPlayer = false,
+                showAllSongs = false
+            )
+        }
+    }
+
+    fun openAllSongs() {
+        _uiState.update {
+            it.copy(
+                showAllSongs = true,
+                detailPlaylistId = null,
+                tab = AppTab.LIBRARY,
+                showQueue = false,
                 showPlayer = false
+            )
+        }
+    }
+
+    fun closeAllSongs() {
+        _uiState.update { it.copy(showAllSongs = false) }
+    }
+
+    /**
+     * Loescht einen Song endgueltig: Datei aus dem Musikordner weg und aus
+     * allen Playlists/Metadaten entfernen. Laufender Song wird uebersprungen.
+     */
+    fun deleteLocalTrack(filename: String) {
+        if (_uiState.value.isBusy) {
+            showTransient("Bitte warten – ein Download läuft noch.")
+            return
+        }
+        viewModelScope.launch {
+            val wasCurrent = playback.state.value.track?.filename == filename
+            if (wasCurrent) playback.next()
+            val deleted = withContext(Dispatchers.IO) {
+                StorageManager.deleteAudioFile(app, filename)
+            }
+            if (deleted) {
+                finishLocalDelete(filename)
+                return@launch
+            }
+            // Datei gehoert nicht der App (z. B. vom PC kopiert): Android
+            // verlangt dafuer eine Nutzerbestaetigung (createDeleteRequest).
+            val uri = withContext(Dispatchers.IO) {
+                StorageManager.mediaItemUri(app, filename)
+            }
+            Log.d("DeleteFlow", "direct delete failed, system uri=${uri != null} file=$filename")
+            if (uri != null) {
+                _uiState.update {
+                    it.copy(pendingSystemDelete = PendingSystemDelete(filename, listOf(uri)))
+                }
+            } else {
+                showTransient("Song konnte nicht gelöscht werden.")
+            }
+        }
+    }
+
+    /** Ergebnis des Android-Loeschdialogs (createDeleteRequest). */
+    fun onSystemDeleteResult(granted: Boolean) {
+        Log.d("DeleteFlow", "onSystemDeleteResult granted=$granted")
+        val pending = _uiState.value.pendingSystemDelete ?: return
+        _uiState.update { it.copy(pendingSystemDelete = null) }
+        if (!granted) {
+            showTransient("Löschen abgebrochen.")
+            return
+        }
+        viewModelScope.launch {
+            val gone = withContext(Dispatchers.IO) {
+                // Nach Bestaetigung loescht das System die Datei selbst;
+                // eigener Delete kann dann leer ausgehen (schon weg).
+                StorageManager.deleteAudioFile(app, pending.filename) ||
+                    StorageManager.mediaItemUri(app, pending.filename) == null
+            }
+            if (gone) {
+                finishLocalDelete(pending.filename)
+            } else {
+                showTransient("Song konnte nicht gelöscht werden.")
+            }
+        }
+    }
+
+    private suspend fun finishLocalDelete(filename: String) {
+        withContext(Dispatchers.IO) {
+            AppPlaylistStore.removeTrackByFilename(app, filename)
+        }
+        reloadPlaylists()
+        scanLibrary()
+        showTransient("Song gelöscht.")
+    }
+
+    /** Spielt einen lokalen/heruntergeladenen Song (Kontext: Alle Songs). */
+    fun playLocalTrack(filename: String) {
+        val tracks = _uiState.value.localTracks.map { it.toTrack() }
+        val index = tracks.indexOfFirst { it.filename == filename }
+        if (index < 0) return
+        playback.playFromPlaylist(ALL_SONGS_PLAYLIST_ID, tracks, index)
+        _uiState.update { it.copy(showPlayer = true, showQueue = false, errorMessage = null) }
+    }
+
+    /** Offline-Suche: vorhandenen Song in gewaehlte/neue Playlist legen. */
+    fun addDownloadedTrackToPlaylist(
+        filename: String,
+        targetPlaylistId: String?,
+        newPlaylistName: String?
+    ) {
+        val libraryTrack = _uiState.value.localTracks.firstOrNull { it.filename == filename }
+            ?: return
+        val trimmed = newPlaylistName?.trim()
+        if (trimmed != null && trimmed.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Bitte einen Namen für die neue Playlist eingeben.") }
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                when {
+                    trimmed != null -> {
+                        val created = AppPlaylistStore.createPlaylist(app, trimmed)
+                        AppPlaylistStore.addTracks(app, created.id, listOf(libraryTrack.toTrack()))
+                    }
+                    targetPlaylistId != null ->
+                        AppPlaylistStore.addTracks(app, targetPlaylistId, listOf(libraryTrack.toTrack()))
+                    else -> Unit
+                }
+            }
+            reloadPlaylists()
+            showTransient(
+                when {
+                    trimmed != null -> "Song zu „$trimmed“ hinzugefügt."
+                    targetPlaylistId != null -> "Song zur Playlist hinzugefügt."
+                    else -> "Song ist bereits heruntergeladen."
+                }
             )
         }
     }
@@ -436,7 +647,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeDetail() {
-        _uiState.update { it.copy(detailPlaylistId = null) }
+        _uiState.update { it.copy(detailPlaylistId = null, showAllSongs = false) }
+    }
+
+    /** „+“ im Player: Aktuell spielenden Titel in eine eigene Playlist legen. */
+    fun addCurrentTrackToPlaylist(playlistId: String) {
+        val track = playback.state.value.track ?: return
+        val playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        val alreadyInPlaylist = playlist.tracks.any { existing ->
+            (track.filename.isNotBlank() && existing.filename == track.filename) ||
+                (track.id.isNotBlank() && existing.id == track.id)
+        }
+        if (alreadyInPlaylist) {
+            showTransient("„${track.title}“ ist bereits in „${playlist.name}“.")
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                AppPlaylistStore.addTracks(app, playlistId, listOf(track))
+            }
+            reloadPlaylists()
+            showTransient("„${track.title}“ zu „${playlist.name}“ hinzugefügt.")
+        }
     }
 
     fun addLocalTrackToPlaylist(playlistId: String, filename: String) {
@@ -452,6 +684,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeTrackFromPlaylist(playlistId: String, index: Int) {
+        if (playlistId == ALL_SONGS_PLAYLIST_ID) {
+            val filename = _uiState.value.localTracks.getOrNull(index)?.filename ?: return
+            deleteLocalTrack(filename)
+            return
+        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 AppPlaylistStore.removeTrackAt(app, playlistId, index)
@@ -483,12 +720,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playPlaylistTrack(playlistId: String, index: Int) {
-        val playlist = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
-        if (playlist.tracks.isEmpty() || index !in playlist.tracks.indices) {
+        val tracks = if (playlistId == ALL_SONGS_PLAYLIST_ID) {
+            _uiState.value.localTracks.map { it.toTrack() }
+        } else {
+            _uiState.value.playlists.firstOrNull { it.id == playlistId }?.tracks ?: return
+        }
+        if (tracks.isEmpty() || index !in tracks.indices) {
             showTransient("Diese Playlist enthält noch keine Songs.")
             return
         }
-        playback.playFromPlaylist(playlistId, playlist.tracks, index)
+        playback.playFromPlaylist(playlistId, tracks, index)
         _uiState.update {
             it.copy(showPlayer = true, showQueue = false, errorMessage = null)
         }
@@ -543,6 +784,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onSearchSongsClicked() {
         val query = _uiState.value.songQuery.trim()
         if (query.isEmpty() || _uiState.value.isSearching) return
+        if (_uiState.value.isOffline) {
+            // Offline zeigt die Suche nur Heruntergeladenes (Filter im UI).
+            _uiState.update { it.copy(searchMessage = null, errorMessage = null) }
+            return
+        }
 
         // Eingefuegter Spotify-/Deezer-Playlist-Link wird direkt importiert.
         if (PlaylistLinkParser.parse(query) != null) {
@@ -637,6 +883,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        if (_uiState.value.isOffline) {
+            showTransient("Kein Internet – Import nicht möglich.")
+            return
+        }
         val source: PlaylistSource = if (link.source == "deezer") DeezerRepository else SpotifyRepository
         _uiState.update {
             it.copy(detailPlaylistId = null, showQueue = false, showPlayer = false)
@@ -659,6 +909,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun syncImportedPlaylist(playlist: Playlist) {
         if (!playlist.isImported) throw IllegalArgumentException("Nur importierte Playlists koennen abgeglichen werden.")
+        if (_uiState.value.isOffline) {
+            showTransient("Kein Internet – Abgleich nicht möglich.")
+            return
+        }
         val sourceId = playlist.sourcePlaylistId?.takeIf { it.isNotBlank() } ?: return
         val source: PlaylistSource = if (playlist.source == "deezer") DeezerRepository else SpotifyRepository
         val format = _uiState.value.selectedFormat
@@ -1017,7 +1271,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 tab = tab,
                 detailPlaylistId = if (tab == AppTab.START || tab == AppTab.SEARCH || tab == AppTab.SETTINGS)
                     null else it.detailPlaylistId,
-                showQueue = false
+                showQueue = false,
+                showAllSongs = false
             )
         }
     }

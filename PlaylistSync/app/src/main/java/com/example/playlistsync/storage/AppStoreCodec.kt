@@ -234,6 +234,20 @@ object AppDataOps {
             if (moved === playlist.tracks) playlist else playlist.copy(tracks = moved)
         }
 
+    /**
+     * Entfernt einen Song ueberall: aus jeder Playlist, aus dem
+     * Metadaten-Cache und aus "zuletzt gehoert" (fuer endgueltiges Loeschen).
+     */
+    fun removeTrackByFilename(data: AppData, filename: String): AppData = data.copy(
+        playlists = data.playlists.map { playlist ->
+            playlist.copy(
+                tracks = playlist.tracks.filterNot { it.filename == filename || it.id == filename }
+            )
+        },
+        trackMeta = data.trackMeta - filename,
+        lastPlayed = data.lastPlayed?.takeUnless { it.trackId == filename }
+    )
+
     fun putMeta(data: AppData, track: Track): AppData = data.copy(
         trackMeta = data.trackMeta + (track.filename to TrackMeta(
             title = track.title,

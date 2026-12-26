@@ -129,6 +129,27 @@ class AppStoreCodecTest {
     }
 
     @Test
+    fun removeTrackByFilenameRemovesEverywhere() {
+        var data = AppDataOps.createPlaylist(AppData(), "pl_1", "Mix", createdAt = 10L)
+        data = AppDataOps.createPlaylist(data, "pl_2", "Zwei", createdAt = 11L)
+        val gone = track("a", "Weg.mp3")
+        val kept = track("b", "Bleibt.mp3")
+        data = AppDataOps.addTracks(data, "pl_1", listOf(gone, kept))
+        data = AppDataOps.addTracks(data, "pl_2", listOf(gone))
+        data = AppDataOps.putMeta(data, gone)
+        data = data.copy(
+            lastPlayed = LastPlayed(contextId = "pl_1", trackId = "Weg.mp3", title = "Titel a")
+        )
+
+        data = AppDataOps.removeTrackByFilename(data, "Weg.mp3")
+
+        assertEquals(listOf("b"), data.playlists[0].tracks.map { it.id })
+        assertTrue(data.playlists[1].tracks.isEmpty())
+        assertTrue("Weg.mp3" !in data.trackMeta)
+        assertNull(data.lastPlayed)
+    }
+
+    @Test
     fun moveItemMovesElementToTargetIndex() {
         assertEquals(listOf("b", "a", "c"), AppDataOps.moveItem(listOf("a", "b", "c"), 0, 1))
         assertEquals(listOf("b", "c", "a"), AppDataOps.moveItem(listOf("a", "b", "c"), 0, 99))

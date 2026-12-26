@@ -46,7 +46,8 @@ import com.example.playlistsync.ui.theme.formatTimestamp
 fun LibraryScreen(
     state: HomeUiState,
     onOpenPlaylist: (String) -> Unit,
-    onCreatePlaylist: (String) -> Unit
+    onCreatePlaylist: (String) -> Unit,
+    onOpenAllSongs: () -> Unit = {}
 ) {
     var newName by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("") }
@@ -67,6 +68,42 @@ fun LibraryScreen(
                 if (state.playlists.isEmpty()) "Noch keine Playlist auf diesem Gerät"
                 else "${state.playlists.size} Playlist(s) auf diesem Gerät"
             )
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAllSongs)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverThumb(state.localTracks.firstOrNull()?.coverUrl, size = 52.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Alle Songs",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${state.localTracks.size} Songs",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = "Alle Songs öffnen",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
 
         item {

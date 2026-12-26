@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.playlistsync.R
+import com.example.playlistsync.model.ALL_SONGS_PLAYLIST_ID
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.ui.detail.PlaylistDetailScreen
@@ -103,6 +107,35 @@ fun AppRoot(viewModel: HomeViewModel) {
     // Standardordner Music/PlaylistSync lesen: Audiodatei-Berechtigung (Android 10-12
     // bzw. 13+). Eigene SAF-Ordner brauchen keine zusaetzliche Berechtigung.
     val context = LocalContext.current
+
+    // Android-Systemdialog zum Loeschen von Dateien, die nicht der App gehoeren.
+    val systemDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onSystemDeleteResult(result.resultCode == android.app.Activity.RESULT_OK)
+    }
+    LaunchedEffect(state.pendingSystemDelete) {
+        val pending = state.pendingSystemDelete ?: return@LaunchedEffect
+        Log.d("DeleteFlow", "launch system delete for ${pending.filename} uris=${pending.uris}")
+        val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                MediaStore.createDeleteRequest(context.contentResolver, pending.uris)
+            }.getOrNull()
+        } else {
+            null
+        }
+        Log.d("DeleteFlow", "createDeleteRequest=${pendingIntent != null}")
+        if (pendingIntent != null) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                systemDeleteLauncher.launch(
+                    androidx.activity.result.IntentSenderRequest.Builder(pendingIntent).build()
+                )
+            }.onFailure { viewModel.onSystemDeleteResult(false) }
+        } else {
+            viewModel.onSystemDeleteResult(false)
+        }
+    }
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
@@ -145,12 +178,14 @@ fun AppRoot(viewModel: HomeViewModel) {
     }
 
     BackHandler(
-        enabled = state.showQueue || state.showPlayer || state.detailPlaylist != null ||
+        enabled = state.showQueue || state.showPlayer || state.showAllSongs ||
+            state.detailPlaylist != null ||
             menuOpen || state.tab == AppTab.PROFILE || state.tab == AppTab.SETTINGS
     ) {
         when {
             state.showQueue -> viewModel.onCloseQueue(returnToPlayer = true)
             state.showPlayer -> viewModel.onShowPlayer(false)
+            state.showAllSongs -> viewModel.closeAllSongs()
             state.detailPlaylist != null -> viewModel.closeDetail()
             menuOpen -> menuOpen = false
             state.tab == AppTab.PROFILE || state.tab == AppTab.SETTINGS ->
@@ -178,6 +213,32 @@ fun AppRoot(viewModel: HomeViewModel) {
                         onMove = viewModel::onQueueMove,
                         onRemove = viewModel::onQueueRemove,
                         onPlayAt = viewModel::onQueuePlay
+                    )
+                } else if (state.showAllSongs) {
+                    PlaylistDetailScreen(
+                        playlist = state.allSongsPlaylist,
+                        localTracks = state.localTracks,
+                        isBusy = state.isBusy,
+                        progressCurrent = state.progressCurrent,
+                        progressTotal = state.progressTotal,
+                        currentSong = state.currentSong,
+                        statusLines = emptyList(),
+                        errorMessage = state.errorMessage,
+                        playingFilename = playback.track?.filename,
+                        isPlaying = playback.isPlaying,
+                        isAllSongs = true,
+                        onBack = viewModel::closeAllSongs,
+                        onPlayTrack = { index ->
+                            viewModel.playPlaylistTrack(ALL_SONGS_PLAYLIST_ID, index)
+                        },
+                        onRemoveTrack = { index ->
+                            viewModel.removeTrackFromPlaylist(ALL_SONGS_PLAYLIST_ID, index)
+                        },
+                        onMoveTrack = { _, _ -> },
+                        onAddLocalTrack = { },
+                        onRename = { },
+                        onDelete = { },
+                        onSyncPlaylist = { }
                     )
                 } else if (detail != null) {
                     PlaylistDetailScreen(
@@ -227,12 +288,15 @@ fun AppRoot(viewModel: HomeViewModel) {
                                 },
                                 onDownloadCandidate = viewModel::downloadCandidate,
                                 onCancelSync = viewModel::cancelSync,
-                                onDismissError = viewModel::onDismissError
+                                onDismissError = viewModel::onDismissError,
+                                onPlayLocalTrack = viewModel::playLocalTrack,
+                                onAddLocalTrackToPlaylist = viewModel::addDownloadedTrackToPlaylist
                             )
                             AppTab.LIBRARY -> LibraryScreen(
                                 state = state,
                                 onOpenPlaylist = viewModel::openPlaylist,
-                                onCreatePlaylist = viewModel::createPlaylist
+                                onCreatePlaylist = viewModel::createPlaylist,
+                                onOpenAllSongs = viewModel::openAllSongs
                             )
                             AppTab.PROFILE -> ProfileScreen(viewModel = viewModel)
                             AppTab.SETTINGS -> SettingsScreen(
@@ -255,7 +319,8 @@ fun AppRoot(viewModel: HomeViewModel) {
                     playback = playback,
                     onOpen = { viewModel.onShowPlayer(true) },
                     onPlayPause = viewModel.playback::togglePlayPause,
-                    onNext = viewModel.playback::next
+                    onNext = viewModel.playback::next,
+                    onPrevious = viewModel.playback::previous
                 )
             }
 
@@ -279,8 +344,9 @@ fun AppRoot(viewModel: HomeViewModel) {
                 controller = viewModel.playback,
                 onClose = { viewModel.onShowPlayer(false) },
                 onOpenQueue = { viewModel.onOpenQueue() },
-                onAddTrack = { showAddTrackDialog = true },
-                onOpenPlaylist = { viewModel.onOpenPlaylistFromPlayer() }
+                onOpenPlaylist = { viewModel.onOpenPlaylistFromPlayer() },
+                playlists = state.playlists,
+                onAddToPlaylist = viewModel::addCurrentTrackToPlaylist
             )
         }
 
@@ -293,7 +359,8 @@ fun AppRoot(viewModel: HomeViewModel) {
             onOpenLicense = { showLicense = true }
         )
 
-        // Titelauswahl fuer die Warteschlange ("+" im Player bzw. in der Queue)
+        // Titelauswahl fuer die Warteschlange ("+" in der Queue; im Player oeffnet
+        // "+" stattdessen "Hinzufügen zu Playlist")
         if (showAddTrackDialog) {
             AddToQueueDialog(
                 localTracks = state.localTracks,
@@ -399,7 +466,8 @@ private fun MiniPlayer(
     playback: PlaybackState,
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    onPrevious: () -> Unit
 ) {
     val track = playback.track ?: return
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)) {
@@ -427,6 +495,7 @@ private fun MiniPlayer(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            IconButton(onClick = onPrevious) { Icon(Icons.Filled.SkipPrevious, contentDescription = "Vorheriger Song") }
             IconButton(onClick = onPlayPause) {
                 Icon(
                     if (playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,

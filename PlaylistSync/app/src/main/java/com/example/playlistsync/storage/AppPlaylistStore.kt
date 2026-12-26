@@ -137,6 +137,9 @@ object AppPlaylistStore {
         }
     }
 
+    fun removeTrackByFilename(context: Context, filename: String): AppData =
+        update(context) { data -> AppDataOps.removeTrackByFilename(data, filename) }
+
     fun putMeta(context: Context, track: Track): AppData =
         update(context) { data -> AppDataOps.putMeta(data, track) }
 

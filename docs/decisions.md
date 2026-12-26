@@ -333,3 +333,47 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    keine Umgehung.
 10. **Release:** Version `1.6.1` (`versionCode 9`), GitHub-Release
     `v1.6.1` mit Debug- und Release-APK.
+
+## Runde 5: v1.6.2 – Echte Überblendung, Alle Songs mit Löschen, Offline-Suche (26.12.2026)
+
+1. **Echte Überblendung wie bei Spotify:** Zwei-Player-Modell im
+   `PlaybackService`: Der `PlaybackController` meldet den nächsten Titel
+   (Session-Befehl `PREPARE_NEXT`, Daten im extras-Bundle) an einen
+   Reserve-Player. Kurz vor dem Ende (Überblenddauer + 200 ms Puffer)
+   startet der Reserve-Player mit Lautstärke 0, beide Player werden
+   gegenläufig gefahren, danach tauscht der Service den Session-Player
+   und meldet per Broadcast an den Controller. Wichtig dabei: Eigene
+   Session-Befehle müssen in `onConnect` als verfügbar angemeldet sein
+   (`ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()`), der
+   Reserve-Player darf **keinen** Audio-Fokus anfordern (sonst pausiert
+   Android den Haupt-Player – beim Rollentausch wird das umgestellt),
+   und jeder Player braucht einen eigenen `TenBandEqProcessor`.
+   Fallback ohne Vorbereitung bleibt das bisherige Weiterlaufen.
+   Verifiziert: Log „crossfade start remainingMs=6139“ →
+   „crossfade complete, nextPosMs=5810“ bei 6 s Einstellung, Beta-Position
+   beim Wechsel ~6–8 s statt 0.
+2. **Alle Songs (Bibliothek):** Virtuelle Playlist `__all_songs__` mit allen
+   lokalen Songs; in der Detailansicht ist das X jetzt „Song endgültig
+   löschen“ mit Bestätigungsdialog. Löschen entfernt die Datei aus dem
+   Musikordner (MediaStore/SAF), den Song aus allen Playlists und dem
+   Metadaten-Cache (`AppDataOps.removeTrackByFilename`, Unit-getestet) und
+   überspringt einen laufenden Song. Gehört die Datei nicht der App
+   (z. B. vom PC kopiert), öffnet die App den Android-Löschdialog
+   (`MediaStore.createDeleteRequest`); SAF-Ordner löschen direkt über
+   `DocumentFile`. Auf dem Emulator (per ADB gepushte Shell-Datei,
+   für die App in MediaStore nicht sichtbar) ist das Löschen fremder
+   Dateien Android-seitig blockiert – für App-Downloads funktioniert der
+   direkte Weg, für kopierte Dateien der Systemdialog, sobald die
+   MediaStore-URI sichtbar ist.
+3. **Offline-Suche:** `ConnectivityManager`-Callback setzt `isOffline`.
+   In der Suche erscheinen dann nur heruntergeladene Songs (gefiltert
+   über die Eingabe); antippen spielt, das Plus-Icon legt den Song per
+   Zielauswahl in eine Playlist. Online-Suche und Importe sind offline
+   gesperrt. Verifiziert mit Flugmodus (`cmd connectivity
+   airplane-mode`): Kopf „Heruntergeladen“, Filter und Rückkehr online.
+4. **Verifikation:** `quality_check --mode quick` und `--mode android`
+   grün; Emulator (API 37) mit 20-s-/15-s-Testliedern: Überblendung mit
+   Lognachweis, Alle-Songs-Liste und Löschdialog, Offline-Liste und
+   -Filter, Rückkehr in den Online-Modus.
+5. **Release:** Version `1.6.2` (`versionCode 10`), GitHub-Release
+   `v1.6.2` mit Debug- und Release-APK.

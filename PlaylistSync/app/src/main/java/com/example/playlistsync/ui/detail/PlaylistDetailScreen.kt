@@ -82,6 +82,7 @@ fun PlaylistDetailScreen(
     errorMessage: String? = null,
     playingFilename: String?,
     isPlaying: Boolean,
+    isAllSongs: Boolean = false,
     onBack: () -> Unit,
     onPlayTrack: (Int) -> Unit,
     onRemoveTrack: (Int) -> Unit,
@@ -95,6 +96,7 @@ fun PlaylistDetailScreen(
     var showDelete by remember(playlist.id) { mutableStateOf(false) }
     var showAdd by remember(playlist.id) { mutableStateOf(false) }
     var showProtocol by remember(playlist.id) { mutableStateOf(false) }
+    var pendingDeleteIndex by remember(playlist.id) { mutableStateOf(-1) }
     val localFilenames = remember(localTracks) { localTracks.map { it.filename }.toSet() }
 
     LazyColumn(
@@ -109,15 +111,17 @@ fun PlaylistDetailScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { showRename = true }, enabled = !isBusy) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Playlist umbenennen")
-                }
-                IconButton(onClick = { showDelete = true }, enabled = !isBusy) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = "Playlist löschen",
-                        tint = MaterialTheme.colorScheme.error
-                    )
+                if (!isAllSongs) {
+                    IconButton(onClick = { showRename = true }, enabled = !isBusy) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Playlist umbenennen")
+                    }
+                    IconButton(onClick = { showDelete = true }, enabled = !isBusy) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "Playlist löschen",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -147,14 +151,16 @@ fun PlaylistDetailScreen(
                             )
                         }
                     }
-                    AppleButton(
-                        text = "Songs hinzufügen",
-                        onClick = { showAdd = true },
-                        style = AppleButtonStyle.Secondary,
-                        leadingIcon = {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                    )
+                    if (!isAllSongs) {
+                        AppleButton(
+                            text = "Songs hinzufügen",
+                            onClick = { showAdd = true },
+                            style = AppleButtonStyle.Secondary,
+                            leadingIcon = {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        )
+                    }
                 }
                 if (playlist.isImported) {
                     Spacer(Modifier.height(8.dp))
@@ -251,8 +257,11 @@ fun PlaylistDetailScreen(
                     isPlaying = isCurrent && isPlaying,
                     isCurrent = isCurrent,
                     fileMissing = track.filename !in localFilenames,
+                    removeContentDescription = if (isAllSongs) "Song endgültig löschen" else "Song entfernen",
                     onPlay = { onPlayTrack(index) },
-                    onRemove = { onRemoveTrack(index) },
+                    onRemove = {
+                        if (isAllSongs) pendingDeleteIndex = index else onRemoveTrack(index)
+                    },
                     onMove = onMoveTrack
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -347,6 +356,32 @@ fun PlaylistDetailScreen(
             onAdd = onAddLocalTrack
         )
     }
+
+    if (pendingDeleteIndex >= 0) {
+        val track = playlist.tracks.getOrNull(pendingDeleteIndex)
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIndex = -1 },
+            title = { Text("Endgültig löschen?") },
+            text = {
+                Text(
+                    "„${track?.title ?: ""}“ wird aus dem Musikordner gelöscht " +
+                        "und aus allen Playlists entfernt."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val index = pendingDeleteIndex
+                        pendingDeleteIndex = -1
+                        onRemoveTrack(index)
+                    }
+                ) { Text("Löschen", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteIndex = -1 }) { Text("Abbrechen") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -357,6 +392,7 @@ private fun DetailTrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     fileMissing: Boolean,
+    removeContentDescription: String = "Song entfernen",
     onPlay: () -> Unit,
     onRemove: () -> Unit,
     onMove: (Int, Int) -> Unit
@@ -407,7 +443,7 @@ private fun DetailTrackRow(
             )
         }
         IconButton(onClick = onRemove) {
-            Icon(Icons.Filled.Close, contentDescription = "Song entfernen")
+            Icon(Icons.Filled.Close, contentDescription = removeContentDescription)
         }
     }
 }

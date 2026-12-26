@@ -102,21 +102,47 @@ class QueueLogicTest {
         assertEquals(36, secondCursor)
 
         val (lastBlock, endCursor) = QueueLogic.refill(secondBlock, secondCursor, context)
-        assertEquals(35, lastBlock.size)
-        assertEquals("t39", lastBlock.last().id)
-        assertEquals(40, endCursor)
-        assertTrue(QueueLogic.shouldRefill(lastBlock.size, 31, 36, context.size))
-        assertFalse(QueueLogic.shouldRefill(lastBlock.size, 31, endCursor, context.size))
-        // Am Ende ist der Puffer wieder gross genug.
-        assertFalse(QueueLogic.shouldRefill(lastBlock.size, 32, endCursor, context.size))
+        // Am Playlist-Ende faellt der Block auf den Anfang zurueck (t36..t39, dann t0..t5):
+        // Die Warteschlange hoert nie auf.
+        assertEquals(41, lastBlock.size)
+        assertEquals("t39", lastBlock[34].id)
+        assertEquals("t0", lastBlock[35].id)
+        assertEquals("t5", lastBlock.last().id)
+        assertEquals(6, endCursor)
+        assertTrue(QueueLogic.shouldRefill(lastBlock.size, 37, endCursor, context.size))
+        // Mit 4 verbleibenden Titeln ist der Puffer wieder gross genug.
+        assertFalse(QueueLogic.shouldRefill(lastBlock.size, 36, endCursor, context.size))
     }
 
     @Test
-    fun refillAtEndDoesNothing() {
+    fun refillWrapsToPlaylistStartInsteadOfStopping() {
         val context = tracks(5)
         val (queue, cursor) = QueueLogic.refill(context, 5, context)
-        assertEquals(context, queue)
-        assertEquals(5, cursor)
+        assertEquals(15, queue.size)
+        assertEquals("t0", queue[5].id)
+        assertEquals("t4", queue[14].id)
+        assertEquals(0, cursor)
+        // Endlos weiter: Auch am gewickelten Ende wird wieder nachgefuellt.
+        val (again, againCursor) = QueueLogic.refill(queue, cursor, context)
+        assertEquals(25, again.size)
+        assertEquals("t0", again[15].id)
+        assertEquals(0, againCursor)
+        assertTrue(QueueLogic.shouldRefill(queue.size, queue.lastIndex, cursor, context.size))
+    }
+
+    @Test
+    fun refillWithSingleOrEmptyContextDoesNothing() {
+        val single = tracks(1)
+        val (singleQueue, singleCursor) = QueueLogic.refill(single, 1, single)
+        assertEquals(single, singleQueue)
+        assertEquals(1, singleCursor)
+        assertFalse(QueueLogic.shouldRefill(single.size, 0, singleCursor, single.size))
+
+        val queue = tracks(3)
+        val (emptyQueue, emptyCursor) = QueueLogic.refill(queue, 0, emptyList())
+        assertEquals(queue, emptyQueue)
+        assertEquals(0, emptyCursor)
+        assertFalse(QueueLogic.shouldRefill(queue.size, 2, emptyCursor, 0))
     }
 
     @Test

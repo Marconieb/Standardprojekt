@@ -79,16 +79,23 @@ object QueueLogic {
                 (track.filename.isNotBlank() && candidate.filename == track.filename)
         }
 
-    /** Haengt bis zu [batch] weitere Kontext-Titel an; unveraendert am Listenende. */
+    /**
+     * Haengt [batch] weitere Kontext-Titel an und faellt am Playlist-Ende auf
+     * den Anfang zurueck: Die Warteschlange hoert nie auf, egal wie lang die
+     * Playlist ist. Der Cursor laeuft modulo der Kontextgroesse weiter.
+     * Bei hoechstens einem Kontext-Titel ist nichts nachzufuellen (Wiederholung
+     * laeuft dann ueber die Repeat-Modi, nicht ueber doppelte Queue-Eintraege).
+     */
     fun refill(
         queue: List<Track>,
         cursor: Int,
         context: List<Track>,
         batch: Int = REFILL_BATCH
     ): Pair<List<Track>, Int> {
-        if (cursor < 0 || cursor >= context.size || batch <= 0) return queue to cursor
-        val end = min(context.size, cursor + batch)
-        return (queue + context.subList(cursor, end)) to end
+        if (context.size <= 1 || batch <= 0) return queue to cursor
+        val start = if (cursor in context.indices) cursor else 0
+        val appended = (0 until batch).map { context[(start + it) % context.size] }
+        return (queue + appended) to ((start + batch) % context.size)
     }
 
     /** Nur waehrend des normalen Fortschreitens aufrufen (nicht direkt nach Loeschungen). */
@@ -99,7 +106,9 @@ object QueueLogic {
         contextSize: Int
     ): Boolean {
         if (queueSize <= 0 || currentIndex !in 0 until queueSize) return false
-        if (cursor >= contextSize) return false
+        // cursor >= contextSize ist kein Ende mehr: refill faellt auf den
+        // Playlist-Anfang zurueck und fuellt endlos weiter nach.
+        if (contextSize <= 1) return false
         val upcoming = (queueSize - 1 - currentIndex).coerceAtLeast(0)
         return upcoming <= REFILL_THRESHOLD
     }

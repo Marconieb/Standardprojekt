@@ -22,6 +22,24 @@ Ausgaben/Quote oder Commit/Release. Erledigtes abhaken/datieren.
 - [ ] Gradle-Beschleunigung pruefen: `gradle.properties` (parallel, caching,
   Daemon) gegen `android-dev-lessons`/Build-Zeiten abgleichen.
 
+## 2026-12-25 - v1.6.0: Permission-Race, Queue-Layout, Fehler-Skip
+
+- Ausloeser: v1.6.0-Neuaufbau als Offline-Player; Lessons aus Emulator- und
+  Release-Frischtest.
+- Aenderung: `android-dev-lessons` um drei verifizierte Punkte ergaenzt:
+  (1) Runtime-Permissions sequenziell anfragen (Audio zuerst, dann
+  Benachrichtigungen), weil zwei gleichzeitige Requests den zweiten Dialog
+  verwerfen; (2) Warteschlange als Content-Seite statt Overlay, damit
+  Mini-Player und Bottom-Navigation sichtbar bleiben; (3) fehlende Datei auch
+  ueber `Player.Listener.onPlayerError` melden und automatisch ueberspringen.
+- Evidenz: Release-Frischinstallation auf API 37: zuerst Audio-Dialog, nach
+  Allow Benachrichtigungs-Dialog, danach Scan mit 4 Songs; Warteschlange
+  zeigte 4 Titel mit sichtbarem Mini-Player; Fehler-Skip (Datei geloescht)
+  zeigte Meldung und spielte naechsten Titel; R8-Release-Suche lieferte 15
+  yt-dlp-Treffer. Externe Grenze: yt-dlp 2026.12.12 kann auf dem Emulator mit
+  „Sign in to confirm you're not a bot“ blockiert werden; Fehlermeldung ist
+  sichtbar, keine Cookie-/Login-Umgehung in der App.
+
 ## 2026-12-25 - Fertig heisst veroeffentlicht (Auto-Commit/Push/Release)
 
 - Ausloeser: Nutzerwunsch "mache dass immer wenn du meinst dass du fertig
@@ -137,3 +155,16 @@ Ausgaben/Quote oder Commit/Release. Erledigtes abhaken/datieren.
   Diversifizierung auf mehrere Quote-Pools ist der Hebel. Live-Routing-
   Artefakte vom 24.12. zeigen Quote-Ausfaelle (0 Treffer wegen Limit),
   daher Live-Messung nur sparsam.
+
+## 2026-12-26 - v1.6.1: Format-Dialog, Ducking/Bass, GUI-Test-Skripte
+
+- Ausloeser: Nutzer-Feedback zu Original-Format, wirkungslosem Ueberblend-Balken, schwachem Bass, hartem Pause, fehlendem Playlist-Cover, Textmenge.
+- Aenderung: (1) Standardformat nullable (null=Keines) mit Pending-Dialog einmal pro Vorgang, Auswahl wird neuer Standard; altes ORIGINAL faellt auf MP3 zurueck. (2) Fade-Fix: bei unbekannter Dauer Einblendung nicht abbrechen,_effFade=min(fade,dur/2), naechste URI voraufloesen. (3) Ducking-Job 450ms multipliziert mit Fade-Faktor in applyFade. (4) Bass-Shelf wirkt unabhaengig vom EQ-Schalter, MAX_BASS_DB 12->18 (Unit-Test angepasst/neu). (5) Playlist.displayCoverUrl computed (eigenes Cover vor erstem Track). (6) MediaItem-Metadaten mit artworkUri fuer Lockscreen.
+- Evidenz: Gates quick+android gruen; Emulator API37 Frischinstall: Berechtigungen sequenziell, Format-Dialog bei Keines (Playlist) + Persistenz MP3 in Prefs, kein Dialog danach, Screenshots Liste (Cover=erster Track) und Player (orange Verlauf), Wisch auf Cover oeffnet Playlist, Ducking Pause/Play Iconwechsel, Protokoll-Popup, media_session Metadaten size inkl. Cover. GUI-Walk-Skripte im Temp-Ordner (adb+uiautomator, Tap per Exakt-Text statt contains - sonst trifft man Ueberschriften).
+- Grenze: Langer WAV-Testton noetig fuer Lock-Screen-Screenshot; 1-2s-Testdateien enden zu schnell, artworkUri steht aber in den MediaItem-Metadaten (media_session size=9).
+
+## 2026-12-26 - v1.6.2: Echte Ueberblendung (2 Player), Loeschen, Offline
+
+- Ausloeser: Nutzer: Ueberblendung ohne Funktion, soll wie Spotify sein; Alle-Songs-Playlist mit komplett loeschen; Offline-Suche nur Heruntergeladenes.
+- Aenderung/Lektionen: (1) Media3 Custom Commands: Daten gehoeren ins extras-Bundle (2. Parameter von sendCustomCommand), nicht ins SessionCommand-Bundle. (2) Eigene SessionCommands muessen in onConnect als verfuegbar angemeldet werden (ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()), sonst verwirft Media3 sie still. Medien-Version hier 1.11.2 mit ConnectionResult-API (javap gegen AAR pruefen). (3) Zweiter ExoPlayer fuer Crossfade darf KEINEN Audio-Fokus anfordern (setAudioAttributes(...,false)), sonst pausiert Android den Haupt-Player; bei Rollentausch Fokus-Einstellung mittauschen; je Player eigener TenBandEqProcessor. (4) MediaStore-Loeschen: app-eigene Dateien direkt loeschbar, fremde (Shell/USB) nur per createDeleteRequest-Systemdialog; per ADB gepushte Dateien sind fuer die App in MediaStore-Abfragen unsichtbar (rows=0 trotz READ_MEDIA_AUDIO) - Emulator-Loeschtest dafuer irrefuehrend. (5) Flugmodus im Emulator per cmd connectivity airplane-mode enable/disable schalten (settings put global airplane_mode_on greift nicht zuverlaessig).
+- Evidenz: Crossfade-Log start remainingMs=6139 -> complete nextPosMs=5810 (6s), Beta-Positionen [8,10,13,15]; Offline-Filter verifiziert; Alle-Songs-Liste + Bestaetigungsdialog verifiziert, Datei-Loeschung Shell-Datei auf Emulator Android-seitig blockiert (s.o.).

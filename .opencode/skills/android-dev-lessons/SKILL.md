@@ -51,3 +51,6 @@ Alle Punkte hier wurden in echter Arbeit verifiziert - nicht aus dem Internet ab
 - `signingConfigs` must be declared **before** `buildTypes` in the `android {}` block, otherwise `signingConfigs.findByName("release")` is null.
 - Release keystore and passwords live outside the repo; `local.properties` (gitignored) holds the signing values.
 - A failed `git pull --rebase` mid-way leaves a detached HEAD - `git rebase --abort` then retry with `user.name`/`user.email` set.
+- Runtime-Permission-Requests nie gleichzeitig starten: `POST_NOTIFICATIONS` in `Activity.onCreate` plus `READ_MEDIA_AUDIO` in Compose-`LaunchedEffect` fuehrt dazu, dass Android den zweiten Dialog verwirft und der Scan ohne Rechte 0 Songs findet. Erst Audio-Berechtigung anfragen, danach sequenziell Benachrichtigungen; mit frischer Installation (`adb uninstall` + `install`, nicht nur `pm clear`) pruefen.
+- Unteransichten wie die Warteschlange als Content-Seite in der App-Shell rendern statt als Vollbild-Overlay, damit Mini-Player und Bottom-Navigation sichtbar bleiben.
+- Fehlende lokale Audiodateien nicht nur vor dem Laden pruefen: `Player.Listener.onPlayerError` muss ebenfalls Meldung + automatischen Sprung zum naechsten Titel ausloesen, sonst bleibt ExoPlayer im Fehlerzustand stehen.
