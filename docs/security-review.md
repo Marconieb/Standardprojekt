@@ -1,6 +1,6 @@
 # Security-Review PlaylistSync
 
-Stand: Dezember 2026 (v1.6.0) · Methode: `app-security-review`-Skill (Prüfbereiche), Android Security Tips, OWASP Mobile/MASVS-Grundsätze.
+Stand: Dezember 2026 (v1.6.3) · Methode: `app-security-review`-Skill (Prüfbereiche), Android Security Tips, OWASP Mobile/MASVS-Grundsätze.
 Rahmen: lokale Android-App, kein Server, kein Login, keine eigenen APIs.
 
 ## Modell
@@ -17,12 +17,12 @@ Rahmen: lokale Android-App, kein Server, kein Login, keine eigenen APIs.
 
 | Bereich | Status | Ergebnis |
 |---|---|---|
-| Identität/Zugriff | n/a + geprüft | Kein Login/Server. Manifest: nur Launcher-Activity exported, Sync-Service `exported=false`, Playback-Service für Media3/System-Controls vorgesehen, keine eigenen Permissions. |
+| Identität/Zugriff | n/a + geprüft | Kein Login/Server. Manifest: Launcher-Activity, Playback-Service (Media3/System-Controls) und `BluetoothAutoStartReceiver` (`ACTION_ACL_CONNECTED`, prüft Aktivierung, `BLUETOOTH_CONNECT` und Geräteauswahl) exportiert; Sync-Service `exported=false`; keine eigenen Permissions. |
 | Eingaben/Ausgaben | geprüft | Playlist-Link per Parser validiert (`PlaylistLinkParser`), Track-IDs/Bare-IDs gefiltert, Dateinamen saniert + längenbegrenzt, Track-Referenzen relativ zum Musikordner, keine Shell/`exec`, Gson ohne polymorphe Deserialisierung. |
 | Browser/APIs | n/a | Kein WebView, keine Online-Wiedergabe, keine eigenen Endpunkte, keine Cookies. |
 | Daten | geprüft | Anonymer Spotify-Token nur im RAM, nie geloggt. Playlist-/Metadatenbestand app-intern in `playlist_sync_v2.json` (atomar). `allowBackup=false` + `fullBackupContent=false`. Cache-Dateien werden je Song gelöscht. |
 | Betrieb/Lieferkette | geprüft | Alle Koordinaten von Google Maven/Maven Central; `yt-dlp==2026.12.12` gepinnt; Release mit R8 und lokaler Signatur aus nicht eingecheckter `local.properties`. Keine Secrets im Code. |
-| Plattform (Mobile) | geprüft | Permissions minimal: `INTERNET`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`, `READ_MEDIA_AUDIO` sowie `READ_EXTERNAL_STORAGE` (nur bis Android 12). Kein Deep Link, `usesCleartextTraffic=false`, PendingIntent `FLAG_IMMUTABLE`. |
+| Plattform (Mobile) | geprüft | Permissions minimal: `INTERNET`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`, `READ_MEDIA_AUDIO`, `READ_EXTERNAL_STORAGE` (nur bis Android 12), `BLUETOOTH` (nur bis Android 11) und `BLUETOOTH_CONNECT` (nur für Geräteauswahl/Autostart). Kein Deep Link, `usesCleartextTraffic=false`, PendingIntent `FLAG_IMMUTABLE`. |
 
 ## Befunde
 

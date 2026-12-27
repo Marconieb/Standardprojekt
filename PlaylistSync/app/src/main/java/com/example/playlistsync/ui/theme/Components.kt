@@ -33,15 +33,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.playlistsync.storage.CoverStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.LruCache
 
 /**
@@ -136,17 +140,40 @@ private val coverCache = LruCache<String, Bitmap>(60)
  */
 @Composable
 fun CoverThumb(url: String?, size: Dp = 44.dp, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var bitmap by remember(url) { mutableStateOf(url?.let { coverCache.get(it) }) }
     LaunchedEffect(url) {
         if (url != null && bitmap == null) {
             bitmap = withContext(Dispatchers.IO) {
                 coverCache.get(url) ?: runCatching {
-                    val conn = URL(url).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 8_000
-                    conn.readTimeout = 8_000
-                    val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                    conn.disconnect()
-                    bmp
+                    when {
+                        // Cover aus dem Musikordner (Sidecar-Datei).
+                        url.startsWith("file://") -> {
+                            val path = Uri.parse(url).path ?: return@runCatching null
+                            val file = File(path)
+                            if (file.exists()) CoverStorage.decodeScaled(file) else null
+                        }
+                        // MediaStore-Album-Cover oder SAF-Dokument.
+                        url.startsWith("content://") -> {
+                            context.contentResolver.openInputStream(Uri.parse(url))?.use { input ->
+                                val bytes = input.readBytes()
+                                CoverStorage.decodeScaled(bytes)
+                            }
+                        }
+                        // Online-Cover (z. B. YouTube-Thumbnail), falls noch kein lokales vorliegt.
+                        url.startsWith("http://") || url.startsWith("https://") -> {
+                            val conn = URL(url).openConnection() as HttpURLConnection
+                            conn.connectTimeout = 8_000
+                            conn.readTimeout = 8_000
+                            val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                            conn.disconnect()
+                            bmp
+                        }
+                        else -> {
+                            val file = File(url)
+                            if (file.exists()) CoverStorage.decodeScaled(file) else null
+                        }
+                    }
                 }.getOrNull()?.also { coverCache.put(url, it) }
             }
         }

@@ -30,8 +30,10 @@ import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.AppPlaylistStore
 import com.example.playlistsync.storage.LocalLibrary
 import com.example.playlistsync.storage.StorageManager
+import com.example.playlistsync.sync.DownloadPolicy
 import com.example.playlistsync.sync.PlaylistSyncManager
 import com.example.playlistsync.sync.SyncForegroundService
+import com.example.playlistsync.system.BluetoothAutoStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +55,7 @@ private const val KEY_EQ_ENABLED = "eq_enabled"
 private const val KEY_EQ_PRESET = "eq_preset"
 private const val KEY_EQ_BASS = "eq_bass"
 private const val KEY_EQ_BANDS = "eq_bands"
+private const val KEY_WLAN_ONLY = "download_wlan_only"
 
 /** Internet vorhanden? (aktives Netz mit INTERNET-Faehigkeit) */
 private fun isOnline(context: Context): Boolean {
@@ -60,6 +63,15 @@ private fun isOnline(context: Context): Boolean {
     val network = cm.activeNetwork ?: return false
     val caps = cm.getNetworkCapabilities(network) ?: return false
     return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
+/** Aktives Netz ist WLAN (mit Internet)? Fuer die Regel "Download nur ueber WLAN". */
+private fun isOnWifi(context: Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }
 
 // Legacy-Schluessel frueherer Versionen (Konto/Login) werden beim Start entfernt.
@@ -110,6 +122,15 @@ data class HomeUiState(
     val showAllSongs: Boolean = false,
     /** Kein Internet: Suche zeigt nur heruntergeladene Songs. */
     val isOffline: Boolean = false,
+    /** Ob die App beim Anschluss eines Bluetooth-Geräts automatisch starten soll. */
+    val bluetoothAutoStart: Boolean = false,
+
+    /** Ob Downloads nur via WLAN erlaubt sind. */
+    val downloadWlanOnly: Boolean = false,
+
+    /** Fuer den Bluetooth-Autostart ausgewaehlte Geraete (MAC-Adressen). */
+    val selectedBluetoothAddresses: Set<String> = emptySet(),
+
     /** Datei loeschen wird gerade per Android-Systemdialog bestaetigt. */
     val pendingSystemDelete: PendingSystemDelete? = null,
     val storageFolder: String = "",
@@ -164,6 +185,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             selectedFormat = loadDefaultFormat(),
             isOffline = !isOnline(application),
             profileName = prefs().getString(KEY_PROFILE_NAME, null),
+            bluetoothAutoStart = BluetoothAutoStart.isEnabled(application),
+            downloadWlanOnly = prefs().getBoolean(KEY_WLAN_ONLY, false),
+            selectedBluetoothAddresses = BluetoothAutoStart.selectedDevices(application),
             storageFolder = StorageManager.currentFolderDisplayPath(application),
             storageIsCustom = StorageManager.hasCustomFolder(application)
         )
@@ -439,6 +463,36 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onAudioPermissionGranted() {
         _uiState.update { it.copy(scanMessage = null) }
         scanLibrary()
+    }
+
+    fun onBluetoothAutoStartChanged(enabled: Boolean) {
+        BluetoothAutoStart.setEnabled(app, enabled)
+        _uiState.update { it.copy(bluetoothAutoStart = enabled) }
+        showTransient("Bluetooth-Autostart ${if (enabled) "aktiviert" else "deaktiviert"}.")
+    }
+
+    fun onBluetoothDeviceToggled(address: String, enabled: Boolean) {
+        val normalized = address.trim().uppercase()
+        if (normalized.isEmpty()) return
+        val updated = _uiState.value.selectedBluetoothAddresses.toMutableSet().apply {
+            if (enabled) add(normalized) else remove(normalized)
+        }
+        BluetoothAutoStart.setSelectedDevices(app, updated)
+        _uiState.update { it.copy(selectedBluetoothAddresses = updated) }
+    }
+
+    fun onDownloadWlanOnlyChanged(enabled: Boolean) {
+        prefs().edit().putBoolean(KEY_WLAN_ONLY, enabled).apply()
+        _uiState.update { it.copy(downloadWlanOnly = enabled) }
+        showTransient("Download nur via WLAN ${if (enabled) "aktiviert" else "deaktiviert"}.")
+    }
+
+    /** Hinweis, falls die WLAN-Regel einen Download gerade blockiert. */
+    private fun wlanRuleBlockReason(): String? {
+        if (!DownloadPolicy.isBlockedByWlanRule(_uiState.value.downloadWlanOnly, isOnWifi(app))) {
+            return null
+        }
+        return DownloadPolicy.blockReason(wlanOnly = true, online = true, onWifi = false)
     }
 
     fun onDismissError() {
@@ -771,8 +825,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onQueuePlay(index: Int) = playback.playQueueAt(index)
 
     fun onQueueInsert(track: Track, index: Int) {
-        playback.insertQueueTrack(track, index)
-        showTransient("„${track.title}“ zur Warteschlange hinzugefügt.")
+        if (playback.insertQueueTrack(track, index)) {
+            showTransient("„${track.title}“ zur Warteschlange hinzugefügt.")
+        } else {
+            showTransient("„${track.title}“ ist bereits in der Warteschlange.")
+        }
     }
 
     // --- Suche (nur einzelne Songs) + Playlist-Link-Import ----------------------
@@ -887,6 +944,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             showTransient("Kein Internet – Import nicht möglich.")
             return
         }
+        wlanRuleBlockReason()?.let { reason ->
+            showTransient(reason)
+            return
+        }
         val source: PlaylistSource = if (link.source == "deezer") DeezerRepository else SpotifyRepository
         _uiState.update {
             it.copy(detailPlaylistId = null, showQueue = false, showPlayer = false)
@@ -911,6 +972,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (!playlist.isImported) throw IllegalArgumentException("Nur importierte Playlists koennen abgeglichen werden.")
         if (_uiState.value.isOffline) {
             showTransient("Kein Internet – Abgleich nicht möglich.")
+            return
+        }
+        wlanRuleBlockReason()?.let { reason ->
+            showTransient(reason)
             return
         }
         val sourceId = playlist.sourcePlaylistId?.takeIf { it.isNotBlank() } ?: return
@@ -954,6 +1019,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         addToHistory: Boolean = true,
         format: AudioFormat
     ) {
+        DownloadPolicy.blockReason(
+            wlanOnly = _uiState.value.downloadWlanOnly,
+            online = isOnline(app),
+            onWifi = isOnWifi(app)
+        )?.let { reason ->
+            showTransient(reason)
+            return
+        }
         val history = if (addToHistory) {
             (_uiState.value.searchHistory.filterNot { it.equals(rawLink, ignoreCase = true) } + rawLink)
                 .takeLast(10)
@@ -1072,6 +1145,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         trimmedNewName: String?,
         format: AudioFormat
     ) {
+        val blockReason = DownloadPolicy.blockReason(
+            wlanOnly = _uiState.value.downloadWlanOnly,
+            online = isOnline(app),
+            onWifi = isOnWifi(app)
+        )
+        if (blockReason != null) {
+            showTransient(blockReason)
+            return
+        }
         _uiState.update {
             it.copy(
                 isBusy = true,

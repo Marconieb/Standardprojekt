@@ -96,7 +96,6 @@ fun PlaylistDetailScreen(
     var showDelete by remember(playlist.id) { mutableStateOf(false) }
     var showAdd by remember(playlist.id) { mutableStateOf(false) }
     var showProtocol by remember(playlist.id) { mutableStateOf(false) }
-    var pendingDeleteIndex by remember(playlist.id) { mutableStateOf(-1) }
     val localFilenames = remember(localTracks) { localTracks.map { it.filename }.toSet() }
 
     LazyColumn(
@@ -259,9 +258,10 @@ fun PlaylistDetailScreen(
                     fileMissing = track.filename !in localFilenames,
                     removeContentDescription = if (isAllSongs) "Song endgültig löschen" else "Song entfernen",
                     onPlay = { onPlayTrack(index) },
-                    onRemove = {
-                        if (isAllSongs) pendingDeleteIndex = index else onRemoveTrack(index)
-                    },
+                    // Entfernen aus einer Playlist geschieht sofort; in "Alle Songs"
+                    // loescht derselbe Aufruf die Datei (direkt oder ueber genau EINEN
+                    // Android-Systemdialog in AppRoot).
+                    onRemove = { onRemoveTrack(index) },
                     onMove = onMoveTrack
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -354,32 +354,6 @@ fun PlaylistDetailScreen(
             localTracks = localTracks,
             onDismiss = { showAdd = false },
             onAdd = onAddLocalTrack
-        )
-    }
-
-    if (pendingDeleteIndex >= 0) {
-        val track = playlist.tracks.getOrNull(pendingDeleteIndex)
-        AlertDialog(
-            onDismissRequest = { pendingDeleteIndex = -1 },
-            title = { Text("Endgültig löschen?") },
-            text = {
-                Text(
-                    "„${track?.title ?: ""}“ wird aus dem Musikordner gelöscht " +
-                        "und aus allen Playlists entfernt."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val index = pendingDeleteIndex
-                        pendingDeleteIndex = -1
-                        onRemoveTrack(index)
-                    }
-                ) { Text("Löschen", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteIndex = -1 }) { Text("Abbrechen") }
-            }
         )
     }
 }

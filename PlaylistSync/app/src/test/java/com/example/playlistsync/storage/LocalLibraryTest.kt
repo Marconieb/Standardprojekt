@@ -67,6 +67,27 @@ class LocalLibraryTest {
     }
 
     @Test
+    fun buildTrackPrefersCoverFromMusicFolderOverCachedOnlineCover() {
+        val scanned = ScannedAudio(
+            filename = "Folder/Interpret - Titel.mp3",
+            uri = "content://x",
+            mimeType = "audio/mpeg",
+            coverUrl = "file:///cache/cover_cache/abc.img"
+        )
+        val meta = mapOf("Folder/Interpret - Titel.mp3" to TrackMeta(
+            title = "Cache Titel",
+            artist = "Cache Interpret",
+            durationMs = 222_000L,
+            coverUrl = "https://example.test/cover.jpg"
+        ))
+        val track = LocalLibrary.buildTrack(scanned, meta)
+        assertEquals("file:///cache/cover_cache/abc.img", track.coverUrl)
+
+        val withoutLocalCover = LocalLibrary.buildTrack(scanned.copy(coverUrl = null), meta)
+        assertEquals("https://example.test/cover.jpg", withoutLocalCover.coverUrl)
+    }
+
+    @Test
     fun libraryTrackToTrackKeepsRemoteIdOptional() {
         val library = LibraryTrack(
             id = "a.mp3", filename = "a.mp3", uri = "file:///a.mp3",

@@ -131,18 +131,70 @@ class QueueLogicTest {
     }
 
     @Test
-    fun refillWithSingleOrEmptyContextDoesNothing() {
+    fun refillWithSingleContextRepeatsForever() {
         val single = tracks(1)
         val (singleQueue, singleCursor) = QueueLogic.refill(single, 1, single)
-        assertEquals(single, singleQueue)
-        assertEquals(1, singleCursor)
-        assertFalse(QueueLogic.shouldRefill(single.size, 0, singleCursor, single.size))
+        assertEquals(11, singleQueue.size)
+        assertTrue(singleQueue.all { it.id == "t0" })
+        assertEquals(0, singleCursor)
+        // Am Queue-Ende wird bei 1 Titel ebenso nachgefuellt wie bei langen Playlists.
+        assertTrue(
+            QueueLogic.shouldRefill(
+                singleQueue.size, singleQueue.lastIndex, singleCursor, single.size
+            )
+        )
 
+        // Auch bei 1 Titel endlos weiter: Duplikat-Regel hier ausser Kraft.
+        val (again, againCursor) = QueueLogic.refill(singleQueue, singleCursor, single)
+        assertEquals(21, again.size)
+        assertTrue(again.all { it.id == "t0" })
+        assertEquals(0, againCursor)
+    }
+
+    @Test
+    fun refillWithEmptyContextDoesNothing() {
         val queue = tracks(3)
         val (emptyQueue, emptyCursor) = QueueLogic.refill(queue, 0, emptyList())
         assertEquals(queue, emptyQueue)
         assertEquals(0, emptyCursor)
         assertFalse(QueueLogic.shouldRefill(queue.size, 2, emptyCursor, 0))
+    }
+
+    @Test
+    fun shortPlaylistDetectionIncludesSingleTrackAndEndsAtFive() {
+        assertFalse(QueueLogic.isShortPlaylist(0))
+        for (size in 1..QueueLogic.SHORT_PLAYLIST_MAX) {
+            assertTrue("size=$size", QueueLogic.isShortPlaylist(size))
+        }
+        assertFalse(QueueLogic.isShortPlaylist(QueueLogic.SHORT_PLAYLIST_MAX + 1))
+    }
+
+    @Test
+    fun insertRespectsDuplicateRuleUnlessAllowed() {
+        val queue = tracks(3)
+        val duplicate = tracks(1).first()
+        val blocked = QueueLogic.insert(
+            queue, currentIndex = 0, track = duplicate, index = 2, allowDuplicate = false
+        )
+        assertEquals(queue.map { it.id }, blocked.queue.map { it.id })
+        assertEquals(0, blocked.currentIndex)
+
+        val allowed = QueueLogic.insert(
+            queue, currentIndex = 0, track = duplicate, index = 2, allowDuplicate = true
+        )
+        assertEquals(listOf("t0", "t1", "t0", "t2"), allowed.queue.map { it.id })
+        assertEquals(0, allowed.currentIndex)
+    }
+
+    @Test
+    fun containsTrackMatchesFilenameOrId() {
+        val queue = listOf(
+            Track(id = "a", title = "A", filename = "a.mp3"),
+            Track(id = "b", title = "B", filename = "b.mp3")
+        )
+        assertTrue(QueueLogic.containsTrack(queue, Track(id = "", title = "X", filename = "a.mp3")))
+        assertTrue(QueueLogic.containsTrack(queue, Track(id = "b", title = "X", filename = "other.mp3")))
+        assertFalse(QueueLogic.containsTrack(queue, Track(id = "c", title = "C", filename = "c.mp3")))
     }
 
     @Test

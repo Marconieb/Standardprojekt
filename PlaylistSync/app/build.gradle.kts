@@ -28,8 +28,8 @@ android {
         minSdk = 29
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 10
-        versionName = "1.6.2"
+        versionCode = 11
+        versionName = "1.6.3"
 
         ndk {
             // arm64-v8a für echte Geräte, x86_64 für den Emulator (in Android

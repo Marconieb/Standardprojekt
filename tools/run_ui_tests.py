@@ -84,6 +84,12 @@ def main():
             if AVD not in device("emu", "avd", "name", timeout=30).stdout:
                 raise RuntimeError("Unerwartetes Testgerät.")
             print("Test-Emulator gestartet.", flush=True)
+            # Aeltere Installationen im AVD koennen mit einem anderen Debug-
+            # Schluessel signiert sein; Installieren scheitert dann mit
+            # INSTALL_FAILED_UPDATE_INCOMPATIBLE. Vorher sauber entfernen.
+            for package in ("com.example.playlistsync",
+                            "com.example.playlistsync.test"):
+                device("uninstall", package, timeout=120)
             apks = ANDROID / "app/build/outputs/apk"
             for apk in (apks / "debug/app-debug.apk",
                         apks / "androidTest/debug/app-debug-androidTest.apk"):

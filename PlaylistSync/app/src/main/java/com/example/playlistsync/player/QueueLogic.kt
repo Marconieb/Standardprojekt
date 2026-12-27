@@ -31,6 +31,25 @@ object QueueLogic {
     const val REFILL_THRESHOLD = 3
 
     /**
+     * Playlists bis zu dieser Laenge gelten als "kurz": Sie laufen immer in
+     * einer Endlosschleife (auch bei Repeat = aus), und die Duplikat-Regel der
+     * Warteschlange ist dort ausser Kraft, damit die Wiederholung durch
+     * weitere Warteschlangen-Eintraege moeglich bleibt.
+     */
+    const val SHORT_PLAYLIST_MAX = 5
+
+    fun isShortPlaylist(contextSize: Int): Boolean =
+        contextSize in 1..SHORT_PLAYLIST_MAX
+
+    /** Prueft, ob [track] bereits in [queue] enthalten ist (Datei oder ID). */
+    fun containsTrack(queue: List<Track>, track: Track): Boolean =
+        queue.any { sameTrack(it, track) }
+
+    private fun sameTrack(a: Track, b: Track): Boolean =
+        (a.filename.isNotBlank() && a.filename == b.filename) ||
+            (a.id.isNotBlank() && a.id == b.id)
+
+    /**
      * Start-Warteschlange fuer einen App-Start: [lastTrack] ist der zuletzt
      * gespielte Titel, [context] die zuletzt gespielte Playlist. Es werden
      * hoechstens [REFILL_BATCH] Titel nach [lastTrack] angehaengt. Ist [lastTrack]
@@ -83,8 +102,8 @@ object QueueLogic {
      * Haengt [batch] weitere Kontext-Titel an und faellt am Playlist-Ende auf
      * den Anfang zurueck: Die Warteschlange hoert nie auf, egal wie lang die
      * Playlist ist. Der Cursor laeuft modulo der Kontextgroesse weiter.
-     * Bei hoechstens einem Kontext-Titel ist nichts nachzufuellen (Wiederholung
-     * laeuft dann ueber die Repeat-Modi, nicht ueber doppelte Queue-Eintraege).
+     * Auch eine Playlist mit nur einem Titel wird endlos wiederholt
+     * (kurze Playlists: Loop; Duplikat-Regel hier absichtlich ausser Kraft).
      */
     fun refill(
         queue: List<Track>,
@@ -92,7 +111,7 @@ object QueueLogic {
         context: List<Track>,
         batch: Int = REFILL_BATCH
     ): Pair<List<Track>, Int> {
-        if (context.size <= 1 || batch <= 0) return queue to cursor
+        if (context.isEmpty() || batch <= 0) return queue to cursor
         val start = if (cursor in context.indices) cursor else 0
         val appended = (0 until batch).map { context[(start + it) % context.size] }
         return (queue + appended) to ((start + batch) % context.size)
@@ -108,13 +127,26 @@ object QueueLogic {
         if (queueSize <= 0 || currentIndex !in 0 until queueSize) return false
         // cursor >= contextSize ist kein Ende mehr: refill faellt auf den
         // Playlist-Anfang zurueck und fuellt endlos weiter nach.
-        if (contextSize <= 1) return false
+        if (contextSize <= 0) return false
         val upcoming = (queueSize - 1 - currentIndex).coerceAtLeast(0)
         return upcoming <= REFILL_THRESHOLD
     }
 
-    /** Fuegt [track] vor Index [index] ein (0 = Anfang, queue.size = Ende). */
-    fun insert(queue: List<Track>, currentIndex: Int, track: Track, index: Int): QueueEdit {
+    /**
+     * Fuegt [track] vor Index [index] ein (0 = Anfang, queue.size = Ende).
+     * Mit [allowDuplicate] = false wird ein bereits vorhandener Titel nicht
+     * erneut eingefuegt (Duplikat-Regel der Warteschlange).
+     */
+    fun insert(
+        queue: List<Track>,
+        currentIndex: Int,
+        track: Track,
+        index: Int,
+        allowDuplicate: Boolean = true
+    ): QueueEdit {
+        if (!allowDuplicate && containsTrack(queue, track)) {
+            return QueueEdit(queue, currentIndex)
+        }
         val position = index.coerceIn(0, queue.size)
         val updated = queue.toMutableList().apply { add(position, track) }
         if (queue.isEmpty()) return QueueEdit(updated, 0)

@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -13,6 +14,7 @@ import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 /**
  * Zugriff auf den Musikordner.
@@ -97,10 +99,23 @@ object StorageManager {
     suspend fun scanAudioFiles(context: Context): ScanOutcome = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val custom = getCustomTreeUri(app)
-        if (custom != null) scanTree(app, custom) else scanDefault(app)
+        if (custom != null) scanTree(app, custom, loadCovers = true)
+        else scanDefault(app, loadCovers = true)
     }
 
-    private fun scanTree(context: Context, treeUri: Uri): ScanOutcome {
+    /**
+     * Leichtgewichtige Variante nur fuer Dateinamen (z. B. Duplikatpruefung
+     * vor dem Download). Liest keine Cover aus, weil das pro Datei teuer ist.
+     */
+    suspend fun listAudioFilenames(context: Context): List<String> = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val custom = getCustomTreeUri(app)
+        val outcome = if (custom != null) scanTree(app, custom, loadCovers = false)
+        else scanDefault(app, loadCovers = false)
+        outcome.files.map { it.filename }
+    }
+
+    private fun scanTree(context: Context, treeUri: Uri, loadCovers: Boolean): ScanOutcome {
         val tree = runCatching { DocumentFile.fromTreeUri(context, treeUri) }.getOrNull()
             ?: return ScanOutcome(emptyList(), "Gewählter Ordner ist nicht erreichbar.")
         if (!tree.exists() || !tree.isDirectory) {
@@ -109,6 +124,10 @@ object StorageManager {
         val out = mutableListOf<ScannedAudio>()
         fun walk(dir: DocumentFile, prefix: String) {
             val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            val images = children.filter { child ->
+                val name = child.name ?: return@filter false
+                child.isFile && isImageFile(name)
+            }
             for (child in children) {
                 val name = child.name ?: continue
                 if (name.startsWith(".")) continue
@@ -116,7 +135,25 @@ object StorageManager {
                 if (child.isDirectory) {
                     walk(child, rel)
                 } else if (child.isFile && LocalLibrary.isSupportedAudio(name)) {
-                    out.add(ScannedAudio(filename = rel, uri = child.uri.toString(), mimeType = child.type))
+                    val cover = if (loadCovers) {
+                        val sidecar = findSidecarDocument(images, name)?.uri?.toString()
+                        resolveScanCover(
+                            context = context,
+                            filename = rel,
+                            file = null,
+                            contentUri = child.uri,
+                            stamp = runCatching { child.lastModified() / 1000L }.getOrDefault(0L),
+                            sidecarUrl = sidecar
+                        )
+                    } else null
+                    out.add(
+                        ScannedAudio(
+                            filename = rel,
+                            uri = child.uri.toString(),
+                            mimeType = child.type,
+                            coverUrl = cover
+                        )
+                    )
                 }
             }
         }
@@ -124,10 +161,11 @@ object StorageManager {
         return ScanOutcome(out.sortedBy { it.filename.lowercase() })
     }
 
-    private fun scanDefault(context: Context): ScanOutcome {
+    private fun scanDefault(context: Context, loadCovers: Boolean): ScanOutcome {
         val result = linkedMapOf<String, ScannedAudio>()
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val prefix = mediaRelativePrefix()
+        val root = defaultMusicDir()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.DISPLAY_NAME,
@@ -135,8 +173,22 @@ object StorageManager {
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.MIME_TYPE
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DATE_MODIFIED
         )
+        // Verzeichnis-Inhalte einmal cachen (fuer Sidecar-Cover wie cover.jpg).
+        val dirCache = mutableMapOf<String, List<File>>()
+        fun siblingsOf(dir: File?): List<File> {
+            if (dir == null) return emptyList()
+            return dirCache.getOrPut(dir.absolutePath) {
+                runCatching { dir.listFiles()?.toList() }.getOrNull().orEmpty()
+            }
+        }
+        fun sidecarFor(file: File): String? {
+            val sidecar = findSidecarFile(siblingsOf(file.parentFile), file.name) ?: return null
+            return Uri.fromFile(sidecar).toString()
+        }
         // 1) MediaStore: von der App geschriebene (und indexierte) Dateien; funktioniert ohne Extra-Berechtigung.
         runCatching {
             context.contentResolver.query(
@@ -153,6 +205,8 @@ object StorageManager {
                 val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+                val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+                val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
                 while (cursor.moveToNext()) {
                     val display = cursor.getString(nameCol) ?: continue
                     val relPath = cursor.getString(relCol) ?: continue
@@ -165,19 +219,33 @@ object StorageManager {
                     val artist = cursor.getString(artistCol)?.takeIf {
                         it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true)
                     }
+                    val file = File(root, relative)
+                    val stamp = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                    val albumId = if (albumCol >= 0) cursor.getLong(albumCol) else -1L
+                    val cover = if (loadCovers) {
+                        resolveScanCover(
+                            context = context,
+                            filename = relative,
+                            file = file,
+                            contentUri = Uri.parse(uri),
+                            stamp = stamp,
+                            sidecarUrl = if (file.exists()) sidecarFor(file) else null,
+                            albumId = albumId
+                        )
+                    } else null
                     result[relative] = ScannedAudio(
                         filename = relative,
                         uri = uri,
                         mimeType = cursor.getString(mimeCol),
                         title = title,
                         artist = artist,
-                        durationMs = cursor.getLong(durationCol).coerceAtLeast(0L)
+                        durationMs = cursor.getLong(durationCol).coerceAtLeast(0L),
+                        coverUrl = cover
                     )
                 }
             }
         }
         // 2) Dateisystem zusaetzlich (z. B. Unterordner oder Formate, die MediaStore nicht listet).
-        val root = defaultMusicDir()
         fun walk(dir: File, prefixPath: String) {
             val children = runCatching { dir.listFiles() }.getOrNull() ?: return
             for (child in children) {
@@ -187,10 +255,21 @@ object StorageManager {
                     walk(child, rel)
                 } else if (child.isFile && LocalLibrary.isSupportedAudio(child.name)) {
                     if (!result.containsKey(rel)) {
+                        val cover = if (loadCovers) {
+                            resolveScanCover(
+                                context = context,
+                                filename = rel,
+                                file = child,
+                                contentUri = Uri.fromFile(child),
+                                stamp = child.lastModified() / 1000L,
+                                sidecarUrl = sidecarFor(child)
+                            )
+                        } else null
                         result[rel] = ScannedAudio(
                             filename = rel,
                             uri = Uri.fromFile(child).toString(),
-                            mimeType = LocalLibrary.mimeTypeForExtension(child.name)
+                            mimeType = LocalLibrary.mimeTypeForExtension(child.name),
+                            coverUrl = cover
                         )
                     }
                 }
@@ -198,6 +277,102 @@ object StorageManager {
         }
         runCatching { if (root.exists() && root.isDirectory) walk(root, "") }
         return ScanOutcome(result.values.sortedBy { it.filename.lowercase() })
+    }
+
+    // --- Cover aus dem Musikordner ----------------------------------------------
+
+    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp")
+    private val SIDECAR_NAMES = listOf("cover", "folder", "front", "album")
+
+    private fun isImageFile(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS
+
+    /** Sucht ein Begleitbild (z. B. cover.jpg oder <Songname>.jpg) im selben Ordner. */
+    private fun findSidecarFile(siblings: List<File>, audioName: String): File? {
+        val images = siblings.filter { it.isFile && isImageFile(it.name) }
+        if (images.isEmpty()) return null
+        val audioBase = audioName.substringBeforeLast('.').lowercase(Locale.ROOT)
+        images.firstOrNull {
+            it.name.substringBeforeLast('.').lowercase(Locale.ROOT) == audioBase
+        }?.let { return it }
+        for (preferred in SIDECAR_NAMES) {
+            images.firstOrNull {
+                it.name.substringBeforeLast('.').lowercase(Locale.ROOT) == preferred
+            }?.let { return it }
+        }
+        return null
+    }
+
+    private fun findSidecarDocument(images: List<DocumentFile>, audioName: String): DocumentFile? {
+        if (images.isEmpty()) return null
+        val audioBase = audioName.substringBeforeLast('.').lowercase(Locale.ROOT)
+        images.firstOrNull {
+            it.name.orEmpty().substringBeforeLast('.').lowercase(Locale.ROOT) == audioBase
+        }?.let { return it }
+        for (preferred in SIDECAR_NAMES) {
+            images.firstOrNull {
+                it.name.orEmpty().substringBeforeLast('.').lowercase(Locale.ROOT) == preferred
+            }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Ermittelt das Cover eines gescannten Titels: Sidecar-Bild im Ordner,
+     * eingebettetes Cover (ID3/FLAC/Vorbis) oder MediaStore-Album-Cover.
+     * Eingebettete Cover werden im App-Cache abgelegt und nur bei geaenderter
+     * Datei neu gelesen.
+     */
+    private fun resolveScanCover(
+        context: Context,
+        filename: String,
+        file: File?,
+        contentUri: Uri?,
+        stamp: Long,
+        sidecarUrl: String? = null,
+        albumId: Long = -1L
+    ): String? {
+        if (!sidecarUrl.isNullOrBlank()) return sidecarUrl
+        val cacheKey = "${Integer.toHexString(filename.hashCode())}_${stamp.coerceAtLeast(0L)}"
+        CoverStorage.cachedEmbeddedCover(context, cacheKey)?.let { return it }
+        if (!CoverStorage.hasCacheMarker(context, cacheKey)) {
+            val bytes = readEmbeddedCover(context, file, contentUri)
+            if (bytes != null && bytes.isNotEmpty()) {
+                val cached = CoverStorage.cacheEmbeddedCover(context, bytes, cacheKey)
+                if (cached != null) return cached
+            } else {
+                CoverStorage.markNoCover(context, cacheKey)
+            }
+        }
+        if (albumId > 0L) {
+            return ContentUris.withAppendedId(
+                Uri.parse("content://media/external/audio/albumart"),
+                albumId
+            ).toString()
+        }
+        return null
+    }
+
+    /** Liest ein in der Audiodatei eingebettetes Cover (Bytes) aus. */
+    private fun readEmbeddedCover(context: Context, file: File?, contentUri: Uri?): ByteArray? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            var dataSet = false
+            if (file != null && file.exists() && file.canRead()) {
+                dataSet = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
+            }
+            if (!dataSet && contentUri != null) {
+                dataSet = runCatching {
+                    retriever.setDataSource(context.applicationContext, contentUri)
+                }.isSuccess
+            }
+            if (!dataSet) return null
+            retriever.embeddedPicture
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     // --- Aufloesen / Schreiben / Loeschen ---------------------------------------

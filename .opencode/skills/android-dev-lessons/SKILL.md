@@ -34,6 +34,7 @@ Alle Punkte hier wurden in echter Arbeit verifiziert - nicht aus dem Internet ab
 - Code-Graph zuerst: `python tools/code_graph.py <Symbol>` liefert Definition, referenzierende Dateien, Tests und Impact in ~0,1 s (Skill `code-graph`). Vor Aenderungen an `StorageManager`/`PlaybackController`/Model-Typen `--impact` laufen lassen. Nach neuen/umbenannten `.kt`-Dateien neu bauen (`--check` prueft Frische). Blind: Reflection/Gson/Dynamic-Lookup - da greppen.
 
 - `gh release upload ... --clobber` fails in some versions; reliable path: read release JSON via `gh api repos/<o>/<r>/releases/tags/<tag>`, DELETE each asset by id, then `gh release upload <tag> <file>` (one file per call).
+- Compose-Geraetetest (`quality_check.py --mode ui`) kann mit `INSTALL_FAILED_UPDATE_INCOMPATIBLE` scheitern, wenn im verwalteten AVD eine alte App mit anderem Debug-Schluessel liegt: vor der Installation `adb -s <serial> uninstall com.example.playlistsync` und `... .test` ausfuehren (`tools/run_ui_tests.py` macht das inzwischen).
 - `winget` package IDs verified live: `EclipseAdoptium.Temurin.17.JDK`, `Google.AndroidStudio`, `GitHub.cli`.
 - `git push` prints progress on stderr - PowerShell shows exit code 1 although the push succeeded. Check `git status -sb` / `git log` before assuming failure.
 - Spotify/YouTube music downloads: `yt-dlp` with `extract_flat: in_playlist` still returns id/title/duration from the search page => ~5x faster search.

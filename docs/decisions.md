@@ -377,3 +377,83 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
    -Filter, Rückkehr in den Online-Modus.
 5. **Release:** Version `1.6.2` (`versionCode 10`), GitHub-Release
    `v1.6.2` mit Debug- und Release-APK.
+
+## Runde 6: v1.6.3 – Warteschlange, WLAN-Regel, Bluetooth, Cover, Downloads (27.12.2026)
+
+1. **Vor/Zurück springen direkt:** `PlaybackController.previous()` springt
+   sofort zum vorherigen Titel (kein Neustart des aktuellen Titels per
+   Zurückspulen); im Shuffle wird der Verlauf genutzt, sonst schließt die
+   Warteschlange bei kurzen Playlists/Repeat. `next()` und `previous()` brechen
+   laufende Überblendungen ab.
+2. **Kurze Playlists & Duplikate:** Als kurz gilt eine Playlist mit
+   `QueueLogic.SHORT_PLAYLIST_MAX = 5` Titeln oder weniger (auch 1 Titel).
+   `QueueLogic.refill`/`shouldRefill` hängen bei kurzen Playlists endlos an;
+   `nextIndex`/`previous` laufen dort immer in Schleife. `QueueLogic.insert`
+   hat `allowDuplicate: Boolean = true`; `PlaybackController.insertQueueTrack`
+   erlaubt Duplikate nur bei kurzen Playlists/Queues und meldet sonst „bereits
+   in der Warteschlange“.
+3. **Überblendung, Fade-in und Benachrichtigungs-Play:** Der Reserve-Player
+   bleibt bis zum Crossfade-Start stumm und pausiert (`playWhenReady = false`),
+   damit der nächste Titel an seinem Anfang beginnt. Der Service meldet
+   Crossfade-Start/-Abbruch per Broadcast; der Controller überlässt dem Service
+   währenddessen die Lautstärke und blendet nach Abbruch/Pause sauber neu ein.
+   Spulen und Vor/Zurück verwerfen die Vorbereitung und bereiten neu vor.
+   Repeat One und kurze Playlists setzen `fadingIn` beim Wiederabspielen, sodass
+   von 0 auf volle Lautstärke eingeblendet wird. `onIsPlayingChanged(true)`
+   blendet nach einem Play aus Benachrichtigung/Sperrbildschirm aus dem
+   Ducking-Zustand hörbar auf 1 (behebt „Play ohne Ton“).
+4. **Bass und Equalizer:** Zwei Bassfilter wirken gemeinsam (Low-Shelf 70 Hz mit
+   72 % und Peaking 160 Hz Q 1.1 mit 42 % des Reglerwerts, weiterhin bis
+   +18 dB mit Clipping-Schutz). Die 10 EQ-Bänder sind logarithmisch verteilt
+   (20, 40, 80, 160, 320, 600, 1200, 2400, 4800, 10000 Hz); alte 5-Band-Werte
+   werden interpoliert.
+5. **Nur ein Löschdialog:** In „Alle Songs“ entfernt X den Song ohne
+   zusätzliche App-Bestätigung; `PlaylistDetailScreen` zeigt keinen zweiten
+   `AlertDialog` mehr. App-eigene Dateien werden direkt gelöscht, fremde über
+   genau den einen Android-Systemdialog (`PendingSystemDelete`/AppRoot).
+   Neuer Compose-Gerätetest `PlaylistDetailScreenTest` prüft den direkten
+   Aufruf ohne Dialog.
+6. **Download nur über WLAN:** Reine Regel `DownloadPolicy`
+   (`isBlockedByWlanRule`, `canStartDownload`, `blockReason`) plus echte
+   WLAN-Erkennung (`NetworkCapabilities.TRANSPORT_WIFI` + Internet). Gilt für
+   Import, manuellen Abgleich und Einzel-Song-Download; die Suche bleibt
+   erlaubt. Schalter „Download nur über WLAN“ in den Einstellungen
+   (`download_wlan_only`).
+7. **Bluetooth-Autostart:** Reine `BluetoothAutoStartPolicy.shouldLaunch` prüft
+   Aktivierung und Geräteauswahl (MAC normalisiert). `BluetoothAutoStart`
+   persistiert `bluetooth_autostart_enabled`/`_devices`, listet gekoppelte
+   Geräte (ab Android 12 erst nach `BLUETOOTH_CONNECT`) und startet die App per
+   `MainActivity`-Intent. `BluetoothAutoStartReceiver` reagiert auf
+   `ACTION_ACL_CONNECTED`; Manifest enthält `BLUETOOTH` (≤ API 30) und
+   `BLUETOOTH_CONNECT`. In den Einstellungen sind Schalter, Berechtigungs-
+   abfrage, Fehlermeldung und Geräte-Checkboxen sichtbar. Einschränkung:
+   Android kann Hintergrund-Activity-Starts je nach Gerät/Version blockieren
+   (per `runCatching` abgesichert, nicht auf echter Hardware verifiziert).
+8. **Schnellere Downloads:** `PlaylistSyncManager` verarbeitet bis zu 4 Titel
+   parallel (`Semaphore`), serialisiert nur die `SyncEvent`-Ausgaben (`Mutex`)
+   und committet Ergebnisse in Playlist-Reihenfolge; Retry-Läufe sind ebenfalls
+   parallel. Dateinamen werden unter `synchronized(ownedFilenames)` gewählt und
+   sofort reserviert; Arbeitsordner tragen eine atomare Job-ID. yt-dlp nutzt
+   `concurrent_fragment_downloads = 8`, 3 Retries und Socket-Timeout.
+9. **Cover aus dem Musikordner:** `StorageManager` liest beim Scan Cover aus
+   Begleitbildern (`<Songname>.<ext>`, `cover`, `folder`, `front`, `album`),
+   eingebetteten Bildern via `MediaMetadataRetriever` (Cache in
+   `cacheDir/cover_cache` mit `.none`-Marker) und MediaStore-Albumart als
+   Fallback. `LocalLibrary.buildTrack` bevorzugt dieses Scan-Cover vor
+   zwischengespeicherten Online-Covern. Beim Download wird das YouTube-Thumbnail
+   geladen, via `AudioConverter.convert(..., coverPath)` in MP3/FLAC eingebettet
+   und mit `CoverStorage.persistCover` dauerhaft lokal abgelegt; `CoverThumb`
+   lädt `file://`- und `content://`-Cover offline. Der Dateinamen-Check vor dem
+   Download nutzt `StorageManager.listAudioFilenames` ohne Cover-Dekodierung.
+10. **Werkzeug:** `tools/run_ui_tests.py` entfernt vor der Installation alte
+    App-/Test-Pakete im verwalteten AVD (sonst
+    `INSTALL_FAILED_UPDATE_INCOMPATIBLE` bei abweichendem Debug-Schlüssel).
+11. **Verifikation:** `python tools/quality_check.py --mode quick` und
+    `--mode android` grün (Build, 67 Unit-Tests, Lint).
+    `--mode ui` grün auf dem Gradle-Emulator (3 Compose-Tests, inkl. neuem
+    Löschtest). Unit-Tests decken Queue-Loop/Duplikate, Bass-Mehrfrequenzen,
+    Cover-Vorrang, DownloadPolicy und BluetoothAutoStartPolicy ab.
+    Nicht auf physischer Hardware geprüft: Bluetooth-Kopplung/Autostart,
+    realer WLAN-/Mobilfunkwechsel und hörbare Lautstärke über echte Lautsprecher.
+12. **Release:** Version `1.6.3` (`versionCode 11`), GitHub-Release `v1.6.3`
+    mit Debug- und Release-APK.

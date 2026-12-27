@@ -72,13 +72,21 @@ class TenBandEqualizerTest {
         assertTrue("Bass auch ohne EQ verstaerkt: flat=$flatRms bass=$bassRms", bassRms > flatRms * 1.8)
     }
 
-    @Test fun boostAtOneKilohertzIncreasesThatFrequency() {
-        val input = sine(1000.0, 20000)
+    @Test fun boostAtBandFrequencyIncreasesThatFrequency() {
+        // Band 6 liegt bei 1200 Hz (logarithmische Baender).
+        val bandIndex = TenBandEqSpec.FREQUENCIES_HZ.indexOf(1200)
+        val input = sine(1200.0, 20000)
         val flat = TenBandEqualizer(44100, 1).apply {
             updateConfig(enabled = true, levels = List(10) { 0 }, bassStrength = 0)
         }
         val boosted = TenBandEqualizer(44100, 1).apply {
-            updateConfig(enabled = true, levels = List<Short>(10) { 0.toShort() }.toMutableList().also { it[5] = 1200.toShort() }, bassStrength = 0)
+            updateConfig(
+                enabled = true,
+                levels = List<Short>(10) { 0.toShort() }.toMutableList().also {
+                    it[bandIndex] = 1200.toShort()
+                },
+                bassStrength = 0
+            )
         }
         val flatOut = run(flat, input)
         val boostedOut = run(boosted, input)
@@ -88,30 +96,44 @@ class TenBandEqualizerTest {
             boostedRms > flatRms * 2.5)
     }
 
-    @Test fun cutAtOneKilohertzReducesThatFrequency() {
-        val input = sine(1000.0, 20000)
+    @Test fun cutAtBandFrequencyReducesThatFrequency() {
+        val bandIndex = TenBandEqSpec.FREQUENCIES_HZ.indexOf(1200)
+        val input = sine(1200.0, 20000)
         val flat = TenBandEqualizer(44100, 1).apply {
             updateConfig(enabled = true, levels = List(10) { 0 }, bassStrength = 0)
         }
         val cut = TenBandEqualizer(44100, 1).apply {
-            updateConfig(enabled = true, levels = List<Short>(10) { 0.toShort() }.toMutableList().also { it[5] = (-1200).toShort() }, bassStrength = 0)
+            updateConfig(
+                enabled = true,
+                levels = List<Short>(10) { 0.toShort() }.toMutableList().also {
+                    it[bandIndex] = (-1200).toShort()
+                },
+                bassStrength = 0
+            )
         }
         val flatRms = rms(run(flat, input), 12000, 20000)
         val cutRms = rms(run(cut, input), 12000, 20000)
         assertTrue("erwartet abgeschwaecht: flat=$flatRms cut=$cutRms", cutRms < flatRms * 0.5)
     }
 
-    @Test fun bassShelfIncreasesLowFrequencyEnergy() {
-        val input = sine(80.0, 30000)
-        val flat = TenBandEqualizer(44100, 1).apply {
-            updateConfig(enabled = true, levels = List(10) { 0 }, bassStrength = 0)
+    @Test fun bassEnhancementCoversMultipleLowFrequencies() {
+        // Bassverstaerkung wirkt ueber mehrere Bassfrequenzen (Shelf + Peak),
+        // nicht nur bei einer einzelnen Frequenz.
+        for (freq in listOf(50.0, 100.0, 150.0)) {
+            val input = sine(freq, 30000)
+            val flat = TenBandEqualizer(44100, 1).apply {
+                updateConfig(enabled = true, levels = List(10) { 0 }, bassStrength = 0)
+            }
+            val bass = TenBandEqualizer(44100, 1).apply {
+                updateConfig(enabled = true, levels = List(10) { 0 }, bassStrength = 1000)
+            }
+            val flatRms = rms(run(flat, input), 20000, 30000)
+            val bassRms = rms(run(bass, input), 20000, 30000)
+            assertTrue(
+                "erwartet Bassverstaerkung bei $freq Hz: flat=$flatRms bass=$bassRms",
+                bassRms > flatRms * 1.8
+            )
         }
-        val bass = TenBandEqualizer(44100, 1).apply {
-            updateConfig(enabled = true, levels = List(10) { 0 }, bassStrength = 1000)
-        }
-        val flatRms = rms(run(flat, input), 20000, 30000)
-        val bassRms = rms(run(bass, input), 20000, 30000)
-        assertTrue("erwartet Bassverstaerkung: flat=$flatRms bass=$bassRms", bassRms > flatRms * 1.8)
     }
 
     @Test fun stereoProcessingKeepsBothChannelsIndependentAndFinite() {

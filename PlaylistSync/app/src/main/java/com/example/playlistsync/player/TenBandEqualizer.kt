@@ -25,8 +25,10 @@ object TenBandEqSpec {
     const val LEVEL_STEP_MB = 100
     const val MAX_BASS_DB = 18.0
 
-    val FREQUENCIES_HZ = intArrayOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
-    val LABELS = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
+    // Logarithmisch verteilt: mehr Resolution im Bassbereich, weniger in den Höhen.
+    // Dies gibt dem Bass-Boost mehr Frequenzbander und wirkt natürlicher.
+    val FREQUENCIES_HZ = intArrayOf(20, 40, 80, 160, 320, 600, 1200, 2400, 4800, 10000)
+    val LABELS = listOf("20", "40", "80", "160", "320", "600", "1.2k", "2.4k", "4.8k", "10k")
 
     data class Preset(val name: String, val levelsMb: List<Short>)
 
@@ -75,14 +77,15 @@ object TenBandEqSpec {
 }
 
 /**
- * Biquad-Kette: 10 Peaking-Filter + optionaler Low-Shelf fuer Bassverstaerkung.
+ * Biquad-Kette: 10 Peaking-Filter + Low-Shelf und Bass-Peaking fuer die
+ * Bassverstaerkung (wirkt ueber mehrere Bassfrequenzen, auch ohne EQ).
  * Nicht threadsicher; wird ausschliesslich vom Audio-Thread benutzt.
  */
 class TenBandEqualizer(
     private val sampleRate: Int,
     private val channelCount: Int
 ) {
-    private val filterCount = TenBandEqSpec.BAND_COUNT + 1
+    private val filterCount = TenBandEqSpec.BAND_COUNT + 2
     private val b0 = DoubleArray(filterCount)
     private val b1 = DoubleArray(filterCount)
     private val b2 = DoubleArray(filterCount)
@@ -142,9 +145,26 @@ class TenBandEqualizer(
         }
         val bassGainDb = bass / 1000.0 * TenBandEqSpec.MAX_BASS_DB
         if (bassGainDb >= 0.05) {
-            val freq = BASS_FREQ_HZ.coerceAtMost(sampleRate * 0.2)
-            if (setLowShelf(TenBandEqSpec.BAND_COUNT, freq, bassGainDb)) {
+            // Tiefer Low-Shelf (30-80 Hz) plus breiter Bass-Peak (~160 Hz):
+            // verstaerkt den Bass ueber mehrere Frequenzen statt nur einer.
+            val shelfFreq = BASS_SHELF_FREQ_HZ.coerceAtMost(sampleRate * 0.2)
+            if (setLowShelf(
+                    TenBandEqSpec.BAND_COUNT,
+                    shelfFreq,
+                    bassGainDb * BASS_SHELF_SHARE
+                )
+            ) {
                 activeFilters[activeCount++] = TenBandEqSpec.BAND_COUNT
+            }
+            val peakFreq = BASS_PEAK_FREQ_HZ.coerceAtMost(sampleRate * 0.4)
+            if (setPeaking(
+                    TenBandEqSpec.BAND_COUNT + 1,
+                    peakFreq,
+                    bassGainDb * BASS_PEAK_SHARE,
+                    BASS_PEAK_Q
+                )
+            ) {
+                activeFilters[activeCount++] = TenBandEqSpec.BAND_COUNT + 1
             }
         }
     }
@@ -214,7 +234,11 @@ class TenBandEqualizer(
 
     companion object {
         private const val PEAKING_Q = 1.4
-        private const val BASS_FREQ_HZ = 100.0
+        private const val BASS_SHELF_FREQ_HZ = 70.0
+        private const val BASS_PEAK_FREQ_HZ = 160.0
+        private const val BASS_PEAK_Q = 1.1
+        private const val BASS_SHELF_SHARE = 0.72
+        private const val BASS_PEAK_SHARE = 0.42
     }
 }
 

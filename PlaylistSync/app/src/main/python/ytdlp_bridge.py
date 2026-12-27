@@ -80,6 +80,9 @@ def download_audio(video_url, output_dir, output_basename, progress_listener=Non
         "progress_hooks": [hook],
         # DASH/HLS-Fragmente parallel laden - deutlich schneller bei langsamem Netz.
         "concurrent_fragment_downloads": 8,
+        "retries": 3,
+        "fragment_retries": 3,
+        "socket_timeout": 20,
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(video_url, download=True)

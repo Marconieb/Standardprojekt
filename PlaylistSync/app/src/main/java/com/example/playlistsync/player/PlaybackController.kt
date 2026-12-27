@@ -37,6 +37,8 @@ data class PlaybackState(
     val track: Track? = null,
     /** ID der Playlist, aus der die aktuelle Warteschlange stammt. */
     val contextId: String = "",
+    /** Groesse des urspruenglichen Wiedergabekontexts (Playlist-Laenge). */
+    val contextSize: Int = 0,
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
     val isPlaying: Boolean = false,
@@ -95,13 +97,28 @@ class PlaybackController(context: Context) {
     private var crossfadeArmedSinceMs = 0L
     private var lastCrossfadeAdvanceMs = 0L
 
+    /** Service faehrt gerade die gegenlaeufige Ueberblendungs-Rampe. */
+    private var serviceCrossfading = false
+
+    /** Index, den der Service als naechsten Titel vorbereitet hat. */
+    private var preparedNextIndex: Int? = null
+
     /** Wiedergabekontext (Playlist) fuer automatisches Nachfuellen. */
     private var contextTracks: List<Track> = emptyList()
     private var refillCursor: Int = 0
 
+    /** Vorab gewaehlter naechster Index im Shuffle (fuer Ueberblendung stabil). */
+    private var shuffleNextIndex: Int? = null
+
+    /** Verlauf fuer "Vorheriger" im Shuffle-Modus. */
+    private val shuffleHistory = ArrayDeque<Int>()
+
     private var loadGeneration = 0
     private var loadJob: Job? = null
     private var consecutiveMissing = 0
+
+    /** Letzte beobachtete Player-Position (erkennt Wiederholungs-Loops). */
+    private var lastPlaybackPositionMs = 0L
 
     /** Queue-Groesse beim ersten Fehler einer Missing-Serie (feste Abbruchgrenze). */
     private var missingLimit = 0
@@ -138,16 +155,19 @@ class PlaybackController(context: Context) {
     private fun sendCancelCrossfade() {
         crossfadeArmed = false
         crossfadeArmedSinceMs = 0L
+        serviceCrossfading = false
+        preparedNextIndex = null
         sendCustom(PlaybackActions.ACTION_CANCEL_CROSSFADE)
     }
 
-    private fun sendPrepareNext(track: Track, uri: String) {
+    private fun sendPrepareNext(track: Track, uri: String, nextIndex: Int) {
         val args = Bundle().apply {
             putString("uri", uri)
             putString("title", track.title)
             putString("artist", track.artist)
             putString("artwork_uri", track.coverUrl.orEmpty())
         }
+        preparedNextIndex = nextIndex
         sendCustom(PlaybackActions.ACTION_PREPARE_NEXT, args)
         crossfadeArmed = true
         crossfadeArmedSinceMs = 0L
@@ -155,15 +175,15 @@ class PlaybackController(context: Context) {
 
     /** Naechsten Titel im Service neu vorbereiten (Queue/Modus geaendert). */
     private fun refreshPreparedNext() {
-        if (fadeSeconds <= 0 || _state.value.shuffle ||
+        sendCancelCrossfade()
+        preloadedUri = null
+        shuffleNextIndex = null
+        if (fadeSeconds <= 0 ||
             _state.value.repeatMode == PlaybackState.Repeat.ONE ||
             _state.value.queue.isEmpty()
         ) {
-            sendCancelCrossfade()
             return
         }
-        sendCancelCrossfade()
-        preloadedUri = null
         preloadNext()
     }
 
@@ -174,6 +194,8 @@ class PlaybackController(context: Context) {
                     PlaybackActions.ACTION_NEXT_BROADCAST -> next()
                     PlaybackActions.ACTION_PREVIOUS_BROADCAST -> previous()
                     PlaybackActions.ACTION_CROSSFADED_BROADCAST -> handleCrossfaded()
+                    PlaybackActions.ACTION_CROSSFADE_STARTED -> serviceCrossfading = true
+                    PlaybackActions.ACTION_CROSSFADE_ABORTED -> handleCrossfadeAborted()
                 }
             }
         }
@@ -184,6 +206,8 @@ class PlaybackController(context: Context) {
                 addAction(PlaybackActions.ACTION_NEXT_BROADCAST)
                 addAction(PlaybackActions.ACTION_PREVIOUS_BROADCAST)
                 addAction(PlaybackActions.ACTION_CROSSFADED_BROADCAST)
+                addAction(PlaybackActions.ACTION_CROSSFADE_STARTED)
+                addAction(PlaybackActions.ACTION_CROSSFADE_ABORTED)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
@@ -201,6 +225,32 @@ class PlaybackController(context: Context) {
                     c.addListener(object : Player.Listener {
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
                             _state.update { it.copy(isPlaying = isPlaying) }
+                            val ctrl = controller ?: return
+                            if (isPlaying) {
+                                // Wenn Play von aussen kommt (Benachrichtigung,
+                                // Sperrbildschirm, Bluetooth) und unser Ducking den
+                                // Pegel beim Pausieren auf 0 gesetzt hat, sauber
+                                // wieder einblenden statt stumm zu bleiben.
+                                if (duckFactor < 1f && duckJob?.isActive != true) {
+                                    val from = duckFactor.coerceIn(0f, 1f)
+                                    if (from <= 0.001f) {
+                                        duckFactor = 0f
+                                        ctrl.volume = 0f
+                                    }
+                                    duckJob = scope.launch {
+                                        animateDuck(ctrl, from, 1f, DUCK_MS)
+                                    }
+                                }
+                            } else if (!ctrl.playWhenReady) {
+                                // Echte externe Pause (z. B. Audio-Fokus verloren):
+                                // beim naechsten Abspielen von 0 an einblenden.
+                                if (duckJob?.isActive != true) {
+                                    duckJob?.cancel()
+                                    duckJob = null
+                                    duckFactor = 0f
+                                    ctrl.volume = 0f
+                                }
+                            }
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -236,6 +286,17 @@ class PlaybackController(context: Context) {
             while (isActive) {
                 val c = controller
                 if (c != null && _state.value.track != null) {
+                    val pos = c.currentPosition.coerceAtLeast(0L)
+                    val dur = c.duration
+                    // Player-Schleife (z. B. Repeat One): Am Titelende springt die
+                    // Position auf 0 zurueck. Dort sauber neu einblenden.
+                    if (c.isPlaying && dur > 0L &&
+                        lastPlaybackPositionMs > dur - 1_500L &&
+                        pos + 1_000L < lastPlaybackPositionMs
+                    ) {
+                        fadingIn = fadeSeconds > 0
+                    }
+                    lastPlaybackPositionMs = pos
                     applyFade(c)
                     // Fallback: Service-Ueberblendung gemeldet, aber kein Broadcast
                     // gekommen (z. B. Player am Ende) -> normal weiterschalten.
@@ -297,12 +358,15 @@ class PlaybackController(context: Context) {
         loadGeneration++
         consecutiveMissing = 0
         shuffleVisited.clear()
+        shuffleHistory.clear()
+        shuffleNextIndex = null
         contextTracks = tracks
         refillCursor = setup.cursor
         val index = setup.currentIndex.coerceIn(setup.queue.indices)
         _state.update {
             it.copy(
                 contextId = playlistId,
+                contextSize = tracks.size,
                 queue = setup.queue,
                 queueIndex = index
             )
@@ -320,7 +384,10 @@ class PlaybackController(context: Context) {
             if (!s.isPlaying) controller?.play()
             return
         }
+        sendCancelCrossfade()
         shuffleVisited.clear()
+        shuffleHistory.clear()
+        shuffleNextIndex = null
         consecutiveMissing = 0
         _state.update { it.copy(queueIndex = index) }
         loadCurrent()
@@ -330,6 +397,7 @@ class PlaybackController(context: Context) {
         val c = controller ?: return
         if (_state.value.track == null) return
         duckJob?.cancel()
+        duckJob = null
         if (c.isPlaying) {
             // Laufende Ueberblendung abbrechen, damit nicht der naechste
             // Titel allein weiterlaeuft, waehrend die UI pausiert.
@@ -358,20 +426,25 @@ class PlaybackController(context: Context) {
         for (step in 1..steps) {
             if (!currentCoroutineContext().isActive) return
             duckFactor = from + (to - from) * (step.toFloat() / steps)
-            c.volume = fadeFactor(c) * duckFactor
+            if (!serviceCrossfading) c.volume = fadeFactor(c) * duckFactor
             delay(stepMs)
         }
         duckFactor = to
-        c.volume = fadeFactor(c) * duckFactor
+        if (!serviceCrossfading) c.volume = fadeFactor(c) * duckFactor
     }
 
     fun seekTo(ms: Long) {
         val c = controller ?: return
         val duration = c.duration
         val target = if (duration > 0) ms.coerceIn(0, duration) else ms.coerceAtLeast(0)
+        // Laufende Ueberblendung beim Spulen abbrechen, sonst wuerde der
+        // bereits gestartete naechste Titel nach der Rampe uebernehmen.
+        val crossfadingNow = serviceCrossfading
+        if (crossfadingNow) sendCancelCrossfade()
         if (target == 0L) fadingIn = true
         c.seekTo(target)
         _state.update { it.copy(positionMs = target.coerceAtLeast(0)) }
+        if (crossfadingNow) preloadNext()
     }
 
     fun seekBy(deltaMs: Long) {
@@ -382,30 +455,69 @@ class PlaybackController(context: Context) {
         maybeRefill()
         val s = _state.value
         if (s.queue.isEmpty()) return
+        sendCancelCrossfade()
         val idx = nextIndex(s)
         if (idx == null) {
             controller?.pause()
             _state.update { it.copy(isPlaying = false) }
             return
         }
+        advanceToIndex(idx)
+    }
+
+    /**
+     * Springt direkt zum vorherigen Titel (kein Umweg ueber den Songanfang).
+     * Shuffle nutzt den Wiedergabeverlauf; kurze Playlists und Repeat schlaufen.
+     */
+    fun previous() {
+        val s = _state.value
+        if (s.queue.isEmpty()) return
+        sendCancelCrossfade()
+        val idx: Int? = if (s.shuffle && s.queue.size > 1) {
+            var fromHistory: Int? = null
+            while (shuffleHistory.isNotEmpty()) {
+                val candidate = shuffleHistory.removeLast()
+                if (candidate in s.queue.indices && candidate != s.queueIndex) {
+                    fromHistory = candidate
+                    break
+                }
+            }
+            fromHistory ?: run {
+                val candidates = s.queue.indices.filter { it != s.queueIndex }
+                if (candidates.isEmpty()) null else candidates.random()
+            }
+        } else {
+            val looping = isLooping(s)
+            QueueLogic.previousSequentialIndex(s.queue.size, s.queueIndex, repeatAll = looping)
+        }
+        if (idx == null || idx !in s.queue.indices) return
+        if (idx == s.queueIndex) {
+            // Einziger Titel (oder Anfang ohne Loop): aktuellen Titel neu starten.
+            seekTo(0)
+            _state.update { it.copy(queueIndex = idx) }
+            if (!s.isPlaying) controller?.play()
+            // sendCancelCrossfade oben hat die Vorbereitung verworfen; neu
+            // vorbereiten, damit die Ueberblendung auch nach dem Neustart wirkt.
+            if (fadeSeconds > 0) preloadNext()
+            return
+        }
+        shuffleNextIndex = null
+        consecutiveMissing = 0
         _state.update { it.copy(queueIndex = idx) }
         loadCurrent()
     }
 
-    fun previous() {
-        // Wie bei Spotify: erst an den Anfang des Songs, dann zum vorherigen.
-        if ((controller?.currentPosition ?: 0) > 3_000) {
-            seekTo(0)
-            return
-        }
+    /** Wechselt zum Index [idx] inkl. Shuffle-Verlauf und bricht Vorbereitungen ab. */
+    private fun advanceToIndex(idx: Int) {
         val s = _state.value
-        if (s.queue.isEmpty()) return
-        val idx = QueueLogic.previousSequentialIndex(
-            s.queue.size,
-            s.queueIndex,
-            repeatAll = s.repeatMode != PlaybackState.Repeat.OFF
-        )
-        if (idx < 0 || idx == s.queueIndex) return
+        if (idx !in s.queue.indices) return
+        if (s.shuffle && s.queue.size > 1 && idx != s.queueIndex) {
+            shuffleVisited.add(s.queueIndex)
+            shuffleHistory.addLast(s.queueIndex)
+            if (shuffleHistory.size > 200) shuffleHistory.removeFirst()
+        }
+        shuffleNextIndex = null
+        consecutiveMissing = 0
         _state.update { it.copy(queueIndex = idx) }
         loadCurrent()
     }
@@ -442,10 +554,15 @@ class PlaybackController(context: Context) {
         preloadJob?.cancel()
         preloadJob = null
         preloadedUri = null
+        serviceCrossfading = false
+        preparedNextIndex = null
+        shuffleNextIndex = null
         duckFactor = 1f
         loadGeneration++
         consecutiveMissing = 0
+        lastPlaybackPositionMs = 0L
         shuffleVisited.clear()
+        shuffleHistory.clear()
         contextTracks = emptyList()
         refillCursor = 0
         controller?.stop()
@@ -466,6 +583,7 @@ class PlaybackController(context: Context) {
         val edit = QueueLogic.move(s.queue, s.queueIndex, from, target)
         if (edit.queue == s.queue && edit.currentIndex == s.queueIndex) return
         shuffleVisited.clear()
+        shuffleHistory.clear()
         _state.update { it.copy(queue = edit.queue, queueIndex = edit.currentIndex) }
         refreshPreparedNext()
     }
@@ -475,6 +593,7 @@ class PlaybackController(context: Context) {
         if (index !in s.queue.indices) return
         val edit = QueueLogic.remove(s.queue, s.queueIndex, index)
         shuffleVisited.clear()
+        shuffleHistory.clear()
         if (edit.queue.isEmpty()) {
             clearPlayback(keepRepeatSettings = true)
             return
@@ -490,16 +609,35 @@ class PlaybackController(context: Context) {
 
     /**
      * Fuegt einen lokalen Titel an der gewuenschten Warteschlangenposition ein.
-     * Manuelle Einfuegungen werden beim naechsten App-Start verworfen.
+     * Bei kurzen Playlists sind doppelte Eintraege erlaubt (Loop); sonst wird
+     * ein bereits vorhandener Titel nicht erneut eingefuegt.
+     * @return true, wenn der Titel eingefuegt wurde.
      */
-    fun insertQueueTrack(track: Track, index: Int) {
+    fun insertQueueTrack(track: Track, index: Int): Boolean {
         val s = _state.value
         val wasEmpty = s.queue.isEmpty()
-        val edit = QueueLogic.insert(s.queue, s.queueIndex, track, index)
+        val allowDuplicate = isShortQueue(s)
+        val position = index.coerceIn(0, s.queue.size)
+        val edit = QueueLogic.insert(
+            queue = s.queue,
+            currentIndex = s.queueIndex,
+            track = track,
+            index = position,
+            allowDuplicate = allowDuplicate
+        )
+        if (edit.queue == s.queue && edit.currentIndex == s.queueIndex) return false
         shuffleVisited.clear()
+        shuffleHistory.clear()
+        shuffleNextIndex = null
         _state.update { it.copy(queue = edit.queue, queueIndex = edit.currentIndex) }
         if (wasEmpty && edit.queue.isNotEmpty()) loadCurrent() else refreshPreparedNext()
+        return true
     }
+
+    /** Wahre, wenn die laufende Playlist als "kurz" gilt (Loop + Duplikate erlaubt). */
+    private fun isShortQueue(s: PlaybackState): Boolean =
+        QueueLogic.isShortPlaylist(contextTracks.size) ||
+            QueueLogic.isShortPlaylist(s.queue.size)
 
     // --- intern ---------------------------------------------------------------
 
@@ -519,7 +657,7 @@ class PlaybackController(context: Context) {
             else Player.REPEAT_MODE_OFF
     }
 
-    private fun fadeFactor(c: MediaController): Float {
+    private fun fadeFactor(c: MediaController, allowEndFade: Boolean = true): Float {
         val fadeMs = fadeSeconds * 1000L
         if (fadeMs <= 0) {
             fadingIn = false
@@ -535,7 +673,8 @@ class PlaybackController(context: Context) {
         val effectiveFadeMs = minOf(fadeMs, (dur / 2).coerceAtLeast(1L))
         val volume = when {
             fadingIn && pos < effectiveFadeMs -> pos.toFloat() / effectiveFadeMs
-            pos > dur - effectiveFadeMs -> (dur - pos).toFloat() / effectiveFadeMs
+            allowEndFade && pos > dur - effectiveFadeMs ->
+                (dur - pos).toFloat() / effectiveFadeMs
             else -> 1f
         }.coerceIn(0f, 1f)
         if (pos >= effectiveFadeMs) fadingIn = false
@@ -543,10 +682,20 @@ class PlaybackController(context: Context) {
     }
 
     private fun applyFade(c: MediaController) {
-        c.volume = fadeFactor(c) * duckFactor
+        // Waehrend der Service die Ueberblendungs-Rampe faehrt, gehoert ihm die
+        // Lautstaerke des Haupt-Players (sonst wuerde dieser Tick sie alle 100 ms
+        // ueberschreiben). Ist der naechste Titel fuer die Ueberblendung
+        // vorbereitet, uebernimmt der Service auch das Ausblenden am Titelende.
+        if (serviceCrossfading) return
+        val endFadeByService = crossfadeArmed && fadeSeconds > 0
+        c.volume = fadeFactor(c, allowEndFade = !endFadeByService) * duckFactor
     }
 
     private fun loadCurrent() {
+        // Vorbereitete Ueberblendung verwerfen, bevor ein neuer Titel geladen
+        // wird (sonst koennte der Service noch den alten naechsten starten).
+        sendCancelCrossfade()
+        lastPlaybackPositionMs = 0L
         // Warteschlange endlos nachfuellen, bevor geladen wird: So gibt es
         // auch nach einem Sprung ans Queue-Ende immer einen naechsten Titel.
         maybeRefill()
@@ -557,6 +706,7 @@ class PlaybackController(context: Context) {
             return
         }
         loadJob?.cancel()
+        shuffleNextIndex = null
         val generation = ++loadGeneration
         _state.update {
             it.copy(
@@ -588,6 +738,8 @@ class PlaybackController(context: Context) {
             _state.update { it.copy(isBuffering = false) }
             onTrackPlaybackStarted?.invoke(track, playbackContextId)
             startPlayback(c, mediaUri, track)
+            // Nach dem Start immer den naechsten Titel vorbereiten, damit
+            // die Ueberblendung zum naechsten Titel moeglich ist.
             preloadNext()
         }
     }
@@ -598,37 +750,33 @@ class PlaybackController(context: Context) {
         // Erst nachfuellen: Crossfade braucht auch am Queue-Ende einen Nachfolger.
         maybeRefill()
         val s = _state.value
-        if (s.shuffle || s.queue.isEmpty()) return
-        val nextIndex = when {
-            s.queueIndex + 1 in s.queue.indices -> s.queueIndex + 1
-            s.repeatMode != PlaybackState.Repeat.OFF -> 0
-            else -> return
-        }
-        val nextTrack = s.queue[nextIndex]
-        if (preloadedUri?.first == nextTrack.filename) return
+        if (s.queue.isEmpty()) return
+        if (s.repeatMode == PlaybackState.Repeat.ONE) return
+        val nextIdx = nextIndex(s) ?: return
+        if (nextIdx == s.queueIndex) return
+        val nextTrack = s.queue[nextIdx]
+        val alreadyPrepared = preloadedUri?.first == nextTrack.filename &&
+            (fadeSeconds <= 0 || preparedNextIndex == nextIdx)
+        if (alreadyPrepared) return
         val generation = loadGeneration
         preloadJob = scope.launch {
             val uri = withContext(Dispatchers.IO) {
                 StorageManager.resolveAudioUri(appContext, nextTrack.filename)
             } ?: return@launch
-            preloadedUri = nextTrack.filename to uri
             if (generation != loadGeneration) return@launch
+            preloadedUri = nextTrack.filename to uri
             // Echte Ueberblendung: naechsten Titel im Service vorbereiten,
-            // wenn er immer noch der sequentielle Nachfolger ist.
+            // wenn er immer noch der gewaehlte Nachfolger ist.
             val now = _state.value
-            if (fadeSeconds > 0 && !now.shuffle &&
-                now.repeatMode != PlaybackState.Repeat.ONE && now.queue.isNotEmpty()
+            if (fadeSeconds <= 0 || now.repeatMode == PlaybackState.Repeat.ONE ||
+                now.queue.isEmpty()
             ) {
-                val expectedIndex = when {
-                    now.queueIndex + 1 in now.queue.indices -> now.queueIndex + 1
-                    now.repeatMode != PlaybackState.Repeat.OFF -> 0
-                    else -> -1
-                }
-                if (expectedIndex >= 0 && expectedIndex != now.queueIndex &&
-                    now.queue[expectedIndex].filename == nextTrack.filename
-                ) {
-                    sendPrepareNext(nextTrack, uri)
-                }
+                return@launch
+            }
+            val expectedIndex = nextIndex(now) ?: return@launch
+            if (expectedIndex == now.queueIndex) return@launch
+            if (now.queue.getOrNull(expectedIndex)?.filename == nextTrack.filename) {
+                sendPrepareNext(nextTrack, uri, expectedIndex)
             }
         }
     }
@@ -670,6 +818,8 @@ class PlaybackController(context: Context) {
         duckJob?.cancel()
         duckJob = null
         duckFactor = 1f
+        serviceCrossfading = false
+        preloadedUri = null
         // Metadaten inkl. Cover setzen: Die Android-Benachrichtigung und der
         // Sperrbildschirm zeigen damit Titel, Interpret und Lied-Cover.
         val metadata = MediaMetadata.Builder()
@@ -685,6 +835,7 @@ class PlaybackController(context: Context) {
         )
         applyPlayerRepeatMode()
         fadingIn = true
+        lastPlaybackPositionMs = 0L
         c.volume = if (fadeSeconds > 0) 0f else 1f
         c.prepare()
         c.play()
@@ -704,6 +855,7 @@ class PlaybackController(context: Context) {
      * Anzeige auf den naechsten Titel ziehen, ohne ihn neu zu laden.
      */
     private fun handleCrossfaded() {
+        serviceCrossfading = false
         crossfadeArmed = false
         crossfadeArmedSinceMs = 0L
         lastCrossfadeAdvanceMs = SystemClock.uptimeMillis()
@@ -712,13 +864,20 @@ class PlaybackController(context: Context) {
         maybeRefill()
         val s = _state.value
         if (s.queue.isEmpty()) return
+        val prepared = preparedNextIndex
+        preparedNextIndex = null
         val idx = when {
-            s.queueIndex + 1 in s.queue.indices -> s.queueIndex + 1
-            s.repeatMode == PlaybackState.Repeat.ALL && s.queue.size > 1 -> 0
-            else -> return
+            prepared != null && prepared in s.queue.indices -> prepared
+            else -> nextIndex(s) ?: return
         }
-        if (idx == s.queueIndex) return
+        if (idx != s.queueIndex && s.shuffle && s.queue.size > 1) {
+            shuffleVisited.add(s.queueIndex)
+            shuffleHistory.addLast(s.queueIndex)
+            if (shuffleHistory.size > 200) shuffleHistory.removeFirst()
+        }
+        shuffleNextIndex = null
         consecutiveMissing = 0
+        lastPlaybackPositionMs = 0L
         val track = s.queue[idx]
         _state.update {
             it.copy(
@@ -730,9 +889,28 @@ class PlaybackController(context: Context) {
                 isPlaying = true
             )
         }
-        onTrackPlaybackStarted?.invoke(track, s.contextId)
+        applyPlayerRepeatMode()
+        fadingIn = false
+        if (idx != s.queueIndex) {
+            onTrackPlaybackStarted?.invoke(track, s.contextId)
+        }
         maybeRefill()
         preloadNext()
+    }
+
+    /**
+     * Der Service hat eine begonnene Ueberblendung abgebrochen (z. B. weil
+     * von aussen pausiert wurde). Naechsten Titel wieder vorbereiten, damit
+     * nach dem Fortsetzen erneut ueberblendet werden kann.
+     */
+    private fun handleCrossfadeAborted() {
+        serviceCrossfading = false
+        crossfadeArmed = false
+        preparedNextIndex = null
+        preloadedUri = null
+        if (fadeSeconds > 0 && _state.value.track != null) {
+            preloadNext()
+        }
     }
 
     private fun advanceAutomatically() {
@@ -756,23 +934,40 @@ class PlaybackController(context: Context) {
             _state.update { it.copy(isPlaying = false) }
             return
         }
-        _state.update { it.copy(queueIndex = idx) }
-        loadCurrent()
+        advanceToIndex(idx)
     }
+
+    /** Kurze Playlists (und Repeat) laufen immer in einer Endlosschleife. */
+    private fun isLooping(s: PlaybackState): Boolean =
+        s.repeatMode != PlaybackState.Repeat.OFF ||
+            QueueLogic.isShortPlaylist(contextTracks.size) ||
+            QueueLogic.isShortPlaylist(s.queue.size)
 
     /** Naechster Index gemaess Shuffle/Repeat; null = Ende ohne Wiederholung. */
     private fun nextIndex(s: PlaybackState): Int? {
         if (s.queue.isEmpty()) return null
-        val repeatAll = s.repeatMode != PlaybackState.Repeat.OFF
         if (s.shuffle && s.queue.size > 1) {
-            shuffleVisited.add(s.queueIndex)
+            val preset = shuffleNextIndex
+            if (preset != null && preset in s.queue.indices && preset != s.queueIndex) {
+                return preset
+            }
             val unvisited = s.queue.indices.filter { it != s.queueIndex && it !in shuffleVisited }
-            if (unvisited.isNotEmpty()) return unvisited.random()
-            if (!repeatAll) return null
+            if (unvisited.isNotEmpty()) {
+                shuffleVisited.add(s.queueIndex)
+                val picked = unvisited.random()
+                shuffleNextIndex = picked
+                return picked
+            }
+            if (!isLooping(s)) return null
             shuffleVisited.clear()
             shuffleVisited.add(s.queueIndex)
-            return s.queue.indices.filter { it != s.queueIndex }.random()
+            val candidates = s.queue.indices.filter { it != s.queueIndex }
+            if (candidates.isEmpty()) return s.queueIndex
+            val picked = candidates.random()
+            shuffleNextIndex = picked
+            return picked
         }
+        val repeatAll = s.repeatMode != PlaybackState.Repeat.OFF || isLooping(s)
         return QueueLogic.nextSequentialIndex(s.queue.size, s.queueIndex, repeatAll)
     }
 

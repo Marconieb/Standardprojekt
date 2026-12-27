@@ -1,6 +1,11 @@
 package com.example.playlistsync.ui.settings
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -27,9 +33,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -40,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import com.example.playlistsync.model.AudioFormat
 import com.example.playlistsync.player.AudioFx
 import com.example.playlistsync.player.TenBandEqSpec
+import com.example.playlistsync.system.BluetoothAutoStart
+import com.example.playlistsync.system.BluetoothDeviceChoice
 import com.example.playlistsync.ui.home.HomeViewModel
 import com.example.playlistsync.ui.theme.AppleSectionHeader
 import kotlin.math.roundToInt
@@ -66,6 +77,27 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val fx by AudioFx.state.collectAsState()
+    val context = LocalContext.current
+    var bluetoothDevices by remember { mutableStateOf<List<BluetoothDeviceChoice>>(emptyList()) }
+    var bluetoothPermissionGranted by remember {
+        mutableStateOf(BluetoothAutoStart.hasConnectPermission(context))
+    }
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        bluetoothPermissionGranted = granted
+        if (granted) {
+            bluetoothDevices = BluetoothAutoStart.bondedDevices(context)
+            if (!viewModel.uiState.value.bluetoothAutoStart) {
+                viewModel.onBluetoothAutoStartChanged(true)
+            }
+        }
+    }
+    LaunchedEffect(state.bluetoothAutoStart, bluetoothPermissionGranted) {
+        if (state.bluetoothAutoStart && bluetoothPermissionGranted) {
+            bluetoothDevices = BluetoothAutoStart.bondedDevices(context)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -197,6 +229,29 @@ fun SettingsScreen(
             }
         }
 
+        // --- Download via WLAN -----------------------------------------------
+        SettingsCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Download nur über WLAN", style = MaterialTheme.typography.labelLarge)
+                }
+                Switch(
+                    checked = state.downloadWlanOnly,
+                    onCheckedChange = viewModel::onDownloadWlanOnlyChanged
+                )
+            }
+            if (state.downloadWlanOnly) {
+                Text(
+                    "Downloads starten nur, wenn eine WLAN-Verbindung erkannt wird.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         // --- Equalizer (Spotify-Stil) --------------------------------------
         SettingsCard {
             Row(
@@ -305,6 +360,95 @@ fun SettingsScreen(
                 valueRange = 0f..1000f,
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+
+        // --- Automatischer Start bei Bluetooth ---------------------------------
+        SettingsCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Bluetooth-Autostart", style = MaterialTheme.typography.labelLarge)
+                }
+                Switch(
+                    checked = state.bluetoothAutoStart,
+                    onCheckedChange = { enabled ->
+                        if (enabled && !bluetoothPermissionGranted &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ) {
+                            bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                        } else {
+                            viewModel.onBluetoothAutoStartChanged(enabled)
+                        }
+                    }
+                )
+            }
+            if (state.bluetoothAutoStart) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Startet die App automatisch, wenn eines der ausgewählten Bluetooth-Geräte verbunden wird.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !bluetoothPermissionGranted) {
+                    Text(
+                        "Ohne Bluetooth-Berechtigung können gekoppelte Geräte nicht ausgewählt werden.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Bluetooth-Berechtigung erteilen")
+                    }
+                } else if (bluetoothDevices.isEmpty()) {
+                    Text(
+                        "Keine gekoppelten Bluetooth-Geräte gefunden. Koppele dein Gerät zuerst in den Android-Einstellungen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        "Geräte auswählen",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    bluetoothDevices.forEach { device ->
+                        val selected = device.address in state.selectedBluetoothAddresses
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.onBluetoothDeviceToggled(device.address, !selected)
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = selected, onCheckedChange = null)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    device.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    device.address,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(16.dp))

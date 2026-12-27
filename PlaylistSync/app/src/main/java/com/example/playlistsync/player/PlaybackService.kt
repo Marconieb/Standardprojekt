@@ -40,6 +40,8 @@ object PlaybackActions {
     const val ACTION_PREPARE_NEXT = "playlistsync.PREPARE_NEXT"
     const val ACTION_CANCEL_CROSSFADE = "playlistsync.CANCEL_CROSSFADE"
     const val ACTION_CROSSFADED_BROADCAST = "playlistsync.CROSSFADED_BROADCAST"
+    const val ACTION_CROSSFADE_STARTED = "playlistsync.CROSSFADE_STARTED"
+    const val ACTION_CROSSFADE_ABORTED = "playlistsync.CROSSFADE_ABORTED"
 }
 
 /**
@@ -248,6 +250,10 @@ class PlaybackService : MediaSessionService() {
             MediaItem.Builder().setUri(uri).setMediaMetadata(metadata).build()
         )
         spare.repeatMode = Player.REPEAT_MODE_OFF
+        // Der Reserve-Player darf vor dem eigentlichen Ueberblendungsstart
+        // nicht im Hintergrund loslaufen (sonst startet der naechste Titel
+        // spaeter mitten im Lied statt an seinem Anfang).
+        spare.playWhenReady = false
         spare.volume = 0f
         spare.prepare()
         preparedNextUri = uri
@@ -258,11 +264,18 @@ class PlaybackService : MediaSessionService() {
         crossfading = false
         preparedNextUri = null
         sparePlayer?.run {
+            pause()
             stop()
             clearMediaItems()
             volume = 1f
         }
-        if (::currentPlayer.isInitialized) currentPlayer.volume = 1f
+        // Die Lautstaerke des Haupt-Players gehoert dem Controller (Fade-in/
+        // Ducking). Hier nicht auf 1 setzen, sonst wird ein laufendes
+        // Aus-/Einblenden ueberschrieben.
+    }
+
+    private fun sendActionBroadcast(action: String) {
+        sendBroadcast(Intent(action).setPackage(packageName))
     }
 
     private fun tickCrossfade() {
@@ -283,11 +296,16 @@ class PlaybackService : MediaSessionService() {
             crossfadeStartMs = SystemClock.uptimeMillis()
             spare.volume = 0f
             spare.play()
+            // Controller informieren: Ab jetzt besitzt der Service die
+            // Lautstaerke des Haupt-Players und darf nicht vom 100-ms-Fade
+            // ueberschrieben werden.
+            sendActionBroadcast(PlaybackActions.ACTION_CROSSFADE_STARTED)
             Log.d(TAG, "crossfade start remainingMs=$remaining fadeMs=$fadeMs")
         } else if (!current.playWhenReady) {
             // Pause kam von aussen (z. B. Sperrbildschirm): Ueberblendung abbrechen,
             // damit nicht der Reserve-Titel allein weiterlaeuft.
             cancelCrossfade()
+            sendActionBroadcast(PlaybackActions.ACTION_CROSSFADE_ABORTED)
             return
         }
 
@@ -319,7 +337,7 @@ class PlaybackService : MediaSessionService() {
         old.clearMediaItems()
         old.volume = 1f
         next.volume = 1f
-        sendBroadcast(Intent(PlaybackActions.ACTION_CROSSFADED_BROADCAST).setPackage(packageName))
+        sendActionBroadcast(PlaybackActions.ACTION_CROSSFADED_BROADCAST)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
