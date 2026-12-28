@@ -14,18 +14,24 @@ import com.example.playlistsync.model.TrackMetadata
 import com.example.playlistsync.spotify.SpotifyRepository
 import com.example.playlistsync.storage.AppPlaylistStore
 import com.example.playlistsync.storage.CoverStorage
+import com.example.playlistsync.storage.LibraryLogic
 import com.example.playlistsync.storage.LocalLibrary
+import com.example.playlistsync.storage.ScannedAudio
 import com.example.playlistsync.storage.StorageManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -63,6 +69,7 @@ object PlaylistSyncManager {
         context: Context,
         candidate: MatchScorer.Candidate,
         format: AudioFormat,
+        cancelToken: DownloadCancelToken? = null,
         emit: suspend (SyncEvent) -> Unit
     ): Track {
         val parsed = TrackMetadata.parse(candidate.title, candidate.channel)
@@ -74,6 +81,8 @@ object PlaylistSyncManager {
             url = candidate.url.ifBlank { "https://www.youtube.com/watch?v=${candidate.videoId}" }
         )
         val owned = existingFilenames(context)
+        val scanned = scanForDuplicates(context)
+        if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
         emit(SyncEvent.Status("Lade $title..."))
         val track = finishTrack(
             context = context,
@@ -83,10 +92,12 @@ object PlaylistSyncManager {
             album = "Einzelne Songs",
             sourceName = "local",
             ownedFilenames = owned,
+            scanned = scanned,
             index = 1,
             total = 1,
             emit = emit,
-            throwOnError = true
+            throwOnError = true,
+            cancelToken = cancelToken
         ) ?: error("Download fehlgeschlagen: $title")
         AppPlaylistStore.putMeta(context, track)
         emit(SyncEvent.Finished)
@@ -105,8 +116,10 @@ object PlaylistSyncManager {
         playlistId: String,
         sourceName: String,
         format: AudioFormat,
+        cancelToken: DownloadCancelToken? = null,
         emit: suspend (SyncEvent) -> Unit
     ): String {
+        if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
         emit(SyncEvent.Status("Lade Playlist-Infos..."))
         val ref = source.fetchPlaylistRef(playlistId)
         val existing = AppPlaylistStore.findPlaylistBySource(context, sourceName, playlistId)
@@ -137,6 +150,7 @@ object PlaylistSyncManager {
         }
 
         val owned = existingFilenames(context)
+        val scanned = scanForDuplicates(context)
         if (wantedIds.isNotEmpty()) {
             val emitLock = Mutex()
 
@@ -148,12 +162,15 @@ object PlaylistSyncManager {
             // die Ergebnisse aber in der urspruenglichen Playlist-Reihenfolge an.
             suspend fun runBatch(remoteIds: List<String>): List<String> {
                 if (remoteIds.isEmpty()) return emptyList()
-                return coroutineScope {
+                return supervisorScope {
                     val total = remoteIds.size
                     val gate = Semaphore(PARALLEL_TRACKS)
                     val jobs = remoteIds.mapIndexed { offset, remoteId ->
                         async(Dispatchers.IO) {
                             gate.withPermit {
+                                if (cancelToken?.isCancelled == true) {
+                                    throw DownloadCancelledException()
+                                }
                                 val index = offset + 1
                                 val result = searchTrack(ref, remoteId, sourceName)
                                 val label = result.track?.let { "${it.artist} - ${it.title}" } ?: remoteId
@@ -179,9 +196,11 @@ object PlaylistSyncManager {
                                         album = ref.name,
                                         sourceName = sourceName,
                                         ownedFilenames = owned,
+                                        scanned = scanned,
                                         index = index,
                                         total = total,
-                                        emit = { event -> emitSerialized(event) }
+                                        emit = { event -> emitSerialized(event) },
+                                        cancelToken = cancelToken
                                     )
                                     TrackOutcome(remoteId, added)
                                 }
@@ -190,25 +209,34 @@ object PlaylistSyncManager {
                     }
                     val failedIds = mutableListOf<String>()
                     for (job in jobs) {
-                        val outcome = job.await()
+                        val outcome = try {
+                            job.await()
+                        } catch (e: DownloadCancelledException) {
+                            if (cancelToken?.isCancelled == true) null else throw e
+                        } catch (e: CancellationException) {
+                            if (cancelToken?.isCancelled == true) null else throw e
+                        }
+                        if (outcome == null) continue
                         val added = outcome.track
                         if (added != null) {
                             AppPlaylistStore.addTracks(context, localId, listOf(added))
-                        } else {
+                        } else if (cancelToken?.isCancelled != true) {
                             failedIds.add(outcome.remoteId)
                         }
                     }
+                    if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
                     failedIds
                 }
             }
 
             val failed = runBatch(wantedIds)
             // Einmalige automatische Wiederholung fuer sporadische Netzwerkfehler.
-            if (failed.isNotEmpty()) {
+            if (failed.isNotEmpty() && cancelToken?.isCancelled != true) {
                 emitSerialized(SyncEvent.Status("${failed.size} Titel werden wiederholt..."))
                 delay(2_000)
                 runBatch(failed)
             }
+            if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
         }
 
         AppPlaylistStore.updatePlaylist(context, localId) { playlist ->
@@ -262,10 +290,12 @@ object PlaylistSyncManager {
         album: String,
         sourceName: String,
         ownedFilenames: MutableSet<String>,
+        scanned: MutableList<ScannedAudio>,
         index: Int,
         total: Int,
         emit: suspend (SyncEvent) -> Unit,
-        throwOnError: Boolean = false
+        throwOnError: Boolean = false,
+        cancelToken: DownloadCancelToken? = null
     ): Track? {
         val label = listOf(track.artist.trim(), track.title.trim())
             .filter { it.isNotEmpty() }
@@ -274,10 +304,67 @@ object PlaylistSyncManager {
         val jobId = workCounter.incrementAndGet()
         val workDir = File(context.cacheDir, "download_tmp_${jobId}_$index")
         try {
+            if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
+            // Duplikatpruefung ueber Musikordner-Metadaten (Titel + Interpret aus
+            // Tags) - greift auch bei vom PC kopierten Dateien ohne Playlist-Eintrag.
+            val duplicate = synchronized(scanned) {
+                LibraryLogic.findDuplicate(scanned, track.title, track.artist)
+            }
+            if (duplicate != null) {
+                val lib = LocalLibrary.buildTrack(duplicate, emptyMap())
+                val existing = Track(
+                    id = lib.id,
+                    title = track.title.ifBlank { lib.title },
+                    artist = track.artist.ifBlank { lib.artist },
+                    durationMs = lib.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                    filename = lib.filename,
+                    coverUrl = lib.coverUrl,
+                    source = sourceName,
+                    remoteTrackId = track.spotifyTrackId.takeIf {
+                        sourceName != "local" && it.isNotBlank()
+                    },
+                    album = lib.album,
+                    dateAddedMs = lib.dateAddedMs
+                )
+                emit(SyncEvent.Status("Bereits vorhanden: $label"))
+                emit(SyncEvent.SongStatus(index, total, label, SyncEvent.SongStatus.Phase.FERTIG))
+                return existing
+            }
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.SongStatus.Phase.LADEN))
             workDir.mkdirs()
             val rawBase = "raw_${index}_$jobId"
-            val downloaded = YtDlpBridge.downloadAudio(best.url, workDir.absolutePath, rawBase) { _, _ -> }
+            val progress = AtomicReference(longArrayOf(0L, 0L))
+            val downloaded = coroutineScope {
+                val tracker = launch {
+                    while (isActive) {
+                        delay(250)
+                        val p = progress.get()
+                        if (p[0] > 0L) {
+                            emit(
+                                SyncEvent.SongStatus(
+                                    index, total, label,
+                                    SyncEvent.SongStatus.Phase.LADEN,
+                                    downloadedBytes = p[0],
+                                    totalBytes = p[1]
+                                )
+                            )
+                        }
+                    }
+                }
+                try {
+                    YtDlpBridge.downloadAudio(
+                        videoUrl = best.url,
+                        outputDir = workDir.absolutePath,
+                        outputBaseName = rawBase,
+                        isCancelled = { cancelToken?.isCancelled == true }
+                    ) { downloadedBytes, totalBytes ->
+                        progress.set(longArrayOf(downloadedBytes, totalBytes))
+                    }
+                } finally {
+                    tracker.cancel()
+                }
+            }
+            if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
             val rawFile = File(downloaded.path)
             if (!rawFile.exists() || rawFile.length() <= 0L) {
                 error("Heruntergeladene Datei fehlt")
@@ -288,15 +375,33 @@ object PlaylistSyncManager {
             // Cover (YouTube-Thumbnail) herunterladen und in die Audiodatei
             // einbetten, damit es offline aus dem Musikordner gelesen wird.
             val coverFile = downloadThumbnail(best.videoId, workDir)
-            val converted = AudioConverter.convert(
+            // Konvertierung zuerst mit Cover versuchen; bei Fehler ohne Cover nachladen.
+            val coverPath = coverFile?.absolutePath
+            var converted = AudioConverter.convert(
                 inputPath = rawFile.absolutePath,
                 outputPath = convertedFile.absolutePath,
                 format = format,
                 title = track.title,
                 artist = track.artist,
                 album = album,
-                coverPath = coverFile?.absolutePath
+                coverPath = coverPath,
+                cancelToken = cancelToken
             )
+            if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
+            if (!converted) {
+                // Cover-Einbettung fehlgeschlagen: ohne Cover nachkonvertieren.
+                converted = AudioConverter.convert(
+                    inputPath = rawFile.absolutePath,
+                    outputPath = convertedFile.absolutePath,
+                    format = format,
+                    title = track.title,
+                    artist = track.artist,
+                    album = album,
+                    coverPath = null,
+                    cancelToken = cancelToken
+                )
+            }
+            if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
             if (!converted || !convertedFile.exists() || convertedFile.length() <= 0L) {
                 error("Konvertierung fehlgeschlagen")
             }
@@ -322,6 +427,7 @@ object PlaylistSyncManager {
             val localCoverUrl = coverFile?.let {
                 CoverStorage.persistCover(context, it, "track_$written")
             }
+            val addedAt = System.currentTimeMillis()
             val result = Track(
                 id = written,
                 title = track.title.ifBlank { "Unbekannter Titel" },
@@ -331,13 +437,33 @@ object PlaylistSyncManager {
                 coverUrl = localCoverUrl ?: remoteCoverUrl,
                 youtubeId = best.videoId,
                 source = sourceName,
-                remoteTrackId = track.spotifyTrackId.takeIf { sourceName != "local" && it.isNotBlank() }
+                remoteTrackId = track.spotifyTrackId.takeIf { sourceName != "local" && it.isNotBlank() },
+                album = album,
+                dateAddedMs = addedAt
             )
+            synchronized(scanned) {
+                scanned.add(
+                    ScannedAudio(
+                        filename = written,
+                        uri = "",
+                        mimeType = null,
+                        title = result.title,
+                        artist = result.artist,
+                        durationMs = result.durationMs,
+                        coverUrl = result.coverUrl,
+                        album = album,
+                        dateAddedMs = addedAt
+                    )
+                )
+            }
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.SongStatus.Phase.FERTIG))
             return result
+        } catch (e: DownloadCancelledException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (cancelToken?.isCancelled == true) throw DownloadCancelledException()
             val message = e.message ?: "Unbekannter Fehler"
             emit(SyncEvent.SongStatus(index, total, label, SyncEvent.SongStatus.Phase.FEHLGESCHLAGEN))
             emit(SyncEvent.Status("Fehlgeschlagen: $label ($message)"))
@@ -368,6 +494,11 @@ object PlaylistSyncManager {
             target.takeIf { it.exists() && it.length() > 0L }
         }.getOrNull()
     }
+
+    /** Musikordner einmal scannen (inkl. Tags) fuer die Duplikatpruefung. */
+    private suspend fun scanForDuplicates(context: Context): MutableList<ScannedAudio> =
+        runCatching { StorageManager.scanAudioFiles(context).files.toMutableList() }
+            .getOrDefault(mutableListOf())
 
     /** Namen bereits vorhandener Dateien (Store + Musikordner), um Ueberschreiben zu vermeiden. */
     private suspend fun existingFilenames(context: Context): MutableSet<String> {

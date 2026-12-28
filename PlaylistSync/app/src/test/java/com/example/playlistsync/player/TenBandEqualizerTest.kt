@@ -136,6 +136,40 @@ class TenBandEqualizerTest {
         }
     }
 
+    @Test fun loudnessNormalizationBoostsQuietAndAttenuatesLoudSignals() {
+        // Leiser Titel (RMS ~ -27 dBFS) wird Richtung Ziel-RMS angehoben.
+        val quietInput = sine(440.0, 1024, amplitude = 2000.0)
+        val quietEq = TenBandEqualizer(44100, 1)
+        quietEq.updateConfig(false, List(10) { 0 }, 0, normalizeLoudness = true)
+        var quietOut = ShortArray(0)
+        repeat(120) { quietOut = process(quietEq, quietInput, 1) }
+        val quietInRms = rms(quietInput, 0, quietInput.size)
+        val quietOutRms = rms(quietOut, 0, quietOut.size)
+        assertTrue(
+            "leiser Titel wird angehoben: in=$quietInRms out=$quietOutRms",
+            quietOutRms > quietInRms * 1.4
+        )
+
+        // Laute Aufnahme wird abgesenkt.
+        val loudInput = sine(440.0, 1024, amplitude = 20000.0)
+        val loudEq = TenBandEqualizer(44100, 1)
+        loudEq.updateConfig(false, List(10) { 0 }, 0, normalizeLoudness = true)
+        var loudOut = ShortArray(0)
+        repeat(120) { loudOut = process(loudEq, loudInput, 1) }
+        val loudInRms = rms(loudInput, 0, loudInput.size)
+        val loudOutRms = rms(loudOut, 0, loudOut.size)
+        assertTrue(
+            "lauter Titel wird abgesenkt: in=$loudInRms out=$loudOutRms",
+            loudOutRms < loudInRms * 0.5
+        )
+
+        // Ausgeschaltet bleibt das Signal unveraendert.
+        val offEq = TenBandEqualizer(44100, 1)
+        offEq.updateConfig(false, List(10) { 0 }, 0, normalizeLoudness = false)
+        val offOut = process(offEq, quietInput, 1)
+        for (i in quietInput.indices) assertEquals(quietInput[i], offOut[i])
+    }
+
     @Test fun stereoProcessingKeepsBothChannelsIndependentAndFinite() {
         val input = sine(440.0, 4000)
         val eq = TenBandEqualizer(44100, 2)

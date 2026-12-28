@@ -43,7 +43,9 @@ data class Track(
      * Eintraege aus einem Playlist-Import. Lokal hinzugefuegte Titel haben
      * null; der manuelle Playlist-Abgleich laesst sie unangetastet.
      */
-    val remoteTrackId: String? = null
+    val remoteTrackId: String? = null,
+    val album: String = "",
+    val dateAddedMs: Long = 0L
 )
 
 /** Editierbare Playlist. Die Reihenfolge der [tracks] ist die Anzeigereihenfolge. */
@@ -74,7 +76,9 @@ data class TrackMeta(
     val durationMs: Long = 0L,
     val coverUrl: String? = null,
     val youtubeId: String? = null,
-    val source: String = "local"
+    val source: String = "local",
+    val album: String = "",
+    val dateAddedMs: Long = 0L
 )
 
 /**
@@ -87,7 +91,8 @@ data class LastPlayed(
     val title: String = "",
     val artist: String = "",
     val coverUrl: String? = null,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val positionMs: Long = 0L
 )
 
 /** Gesamter app-interner Datenbestand (playlist_sync_v2.json). */
@@ -110,8 +115,14 @@ data class LibraryTrack(
     val durationMs: Long,
     val coverUrl: String? = null,
     val youtubeId: String? = null,
-    val source: String = "local"
+    val source: String = "local",
+    val album: String = "",
+    val dateAddedMs: Long = 0L
 ) {
+    /** Dateiformat in Grossbuchstaben (z. B. MP3), aus der Endung abgeleitet. */
+    val format: String
+        get() = filename.substringAfterLast('.', "").uppercase()
+
     /** Snapshot fuer Warteschlange/Playlist; lokale Eintraege bleiben manuell. */
     fun toTrack(remoteTrackId: String? = null): Track = Track(
         id = id,
@@ -122,7 +133,9 @@ data class LibraryTrack(
         coverUrl = coverUrl,
         youtubeId = youtubeId,
         source = source,
-        remoteTrackId = remoteTrackId
+        remoteTrackId = remoteTrackId,
+        album = album,
+        dateAddedMs = dateAddedMs
     )
 }
 
@@ -134,7 +147,9 @@ sealed interface SyncEvent {
         val index: Int,
         val total: Int,
         val title: String,
-        val phase: Phase
+        val phase: Phase,
+        val downloadedBytes: Long = 0L,
+        val totalBytes: Long = 0L
     ) : SyncEvent {
         enum class Phase(val label: String) {
             SUCHEN("Suche..."),

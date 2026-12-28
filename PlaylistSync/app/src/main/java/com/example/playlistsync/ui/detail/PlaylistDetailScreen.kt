@@ -2,6 +2,7 @@ package com.example.playlistsync.ui.detail
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,12 +28,17 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +63,9 @@ import androidx.compose.ui.window.Dialog
 import com.example.playlistsync.model.LibraryTrack
 import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.model.Track
+import com.example.playlistsync.storage.LibraryLogic
+import com.example.playlistsync.storage.LibrarySort
+import com.example.playlistsync.storage.PlaylistEditLogic
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleButtonStyle
 import com.example.playlistsync.ui.theme.CoverThumb
@@ -86,7 +95,9 @@ fun PlaylistDetailScreen(
     onBack: () -> Unit,
     onPlayTrack: (Int) -> Unit,
     onRemoveTrack: (Int) -> Unit,
+    onRemoveTracks: (Set<Int>) -> Unit = { indices -> indices.forEach(onRemoveTrack) },
     onMoveTrack: (Int, Int) -> Unit,
+    onMoveSelected: (Set<Int>, Int) -> Unit = { _, _ -> },
     onAddLocalTrack: (String) -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
@@ -96,7 +107,41 @@ fun PlaylistDetailScreen(
     var showDelete by remember(playlist.id) { mutableStateOf(false) }
     var showAdd by remember(playlist.id) { mutableStateOf(false) }
     var showProtocol by remember(playlist.id) { mutableStateOf(false) }
+    var query by remember(playlist.id) { mutableStateOf("") }
+    var sort by remember(playlist.id) { mutableStateOf(LibrarySort.TITLE) }
+    var formatFilter by remember(playlist.id) { mutableStateOf<String?>(null) }
+    var selectionMode by remember(playlist.id) { mutableStateOf(false) }
+    var selected by remember(playlist.id) { mutableStateOf(setOf<Int>()) }
     val localFilenames = remember(localTracks) { localTracks.map { it.filename }.toSet() }
+
+    // Anzeige-Reihenfolge der Songs: bei "Alle Songs" sortier-/filterbar,
+    // in Playlists nur durchsucht. Der Index bleibt immer der Originalindex,
+    // damit Abspielen/Entfernen/Verschieben auf die richtige Position zeigt.
+    val displayed: List<Pair<Int, Track>> = remember(playlist, localTracks, query, sort, formatFilter, isAllSongs) {
+        if (isAllSongs) {
+            val indexByFilename = localTracks.withIndex().associate { it.value.filename to it.index }
+            LibraryLogic.filterAndSort(localTracks, query, sort, formatFilter)
+                .mapNotNull { track ->
+                    indexByFilename[track.filename]?.let { originalIndex ->
+                        originalIndex to track.toTrack()
+                    }
+                }
+        } else {
+            val q = LibraryLogic.normalize(query)
+            val filtered = playlist.tracks.withIndex().filter { (_, track) ->
+                q.isEmpty() ||
+                    LibraryLogic.normalize(track.title).contains(q) ||
+                    LibraryLogic.normalize(track.artist).contains(q) ||
+                    LibraryLogic.normalize(track.album).contains(q) ||
+                    LibraryLogic.normalize(track.filename).contains(q)
+            }
+            filtered.map { it.index to it.value }
+        }
+    }
+    val effectiveSelected = remember(selected, playlist.tracks.size) {
+        selected.filter { it in playlist.tracks.indices }.toSet()
+    }
+    val dragEnabled = !isAllSongs && query.isBlank() && !selectionMode
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -232,6 +277,157 @@ fun PlaylistDetailScreen(
             }
         }
 
+        if (playlist.tracks.isNotEmpty()) {
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Songs durchsuchen") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Suche leeren")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        if (isAllSongs && playlist.tracks.isNotEmpty()) {
+            item {
+                Column {
+                    Text(
+                        "Sortieren",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LibrarySort.entries.forEach { option ->
+                            FilterChip(
+                                selected = sort == option,
+                                onClick = { sort = option },
+                                label = { Text(option.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Format",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf<String?>(null, "MP3", "WAV", "FLAC").forEach { value ->
+                            FilterChip(
+                                selected = formatFilter == value,
+                                onClick = { formatFilter = value },
+                                label = { Text(value ?: "Alle") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!isAllSongs && playlist.tracks.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(
+                        onClick = {
+                            selectionMode = !selectionMode
+                            if (!selectionMode) selected = emptySet()
+                        }
+                    ) {
+                        Text(if (selectionMode) "Mehrfachauswahl beenden" else "Mehrfachauswahl")
+                    }
+                    if (selectionMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    selected = if (effectiveSelected.size == playlist.tracks.size) {
+                                        emptySet()
+                                    } else {
+                                        playlist.tracks.indices.toSet()
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    if (effectiveSelected.size == playlist.tracks.size) "Keine"
+                                    else "Alle"
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(
+                                onClick = {
+                                    if (effectiveSelected.isNotEmpty()) {
+                                        onMoveSelected(effectiveSelected, -1)
+                                        selected = PlaylistEditLogic.shiftedIndices(
+                                            effectiveSelected, -1, playlist.tracks.size
+                                        )
+                                    }
+                                },
+                                enabled = effectiveSelected.isNotEmpty()
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Auswahl nach oben")
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (effectiveSelected.isNotEmpty()) {
+                                        onMoveSelected(effectiveSelected, 1)
+                                        selected = PlaylistEditLogic.shiftedIndices(
+                                            effectiveSelected, 1, playlist.tracks.size
+                                        )
+                                    }
+                                },
+                                enabled = effectiveSelected.isNotEmpty()
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Auswahl nach unten")
+                            }
+                            TextButton(
+                                onClick = {
+                                    val toRemove = effectiveSelected
+                                    selected = emptySet()
+                                    selectionMode = false
+                                    onRemoveTracks(toRemove)
+                                },
+                                enabled = effectiveSelected.isNotEmpty()
+                            ) {
+                                Text(
+                                    "Entfernen (${effectiveSelected.size})",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (playlist.tracks.isEmpty()) {
             item {
                 Text(
@@ -242,26 +438,50 @@ fun PlaylistDetailScreen(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
                 )
             }
+        } else if (displayed.isEmpty()) {
+            item {
+                Text(
+                    "Keine Songs passen zur Suche.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                )
+            }
         } else {
             itemsIndexed(
-                items = playlist.tracks,
-                key = { index, track -> "${index}_${track.id}_${track.filename}" }
-            ) { index, track ->
+                items = displayed,
+                key = { displayIndex, pair ->
+                    "${displayIndex}_${pair.first}_${pair.second.id}_${pair.second.filename}"
+                }
+            ) { _, pair ->
+                val originalIndex = pair.first
+                val track = pair.second
                 val isCurrent = playingFilename != null &&
                     (track.filename == playingFilename || track.id == playingFilename)
                 DetailTrackRow(
                     track = track,
-                    index = index,
+                    index = originalIndex,
                     itemCount = playlist.tracks.size,
                     isPlaying = isCurrent && isPlaying,
                     isCurrent = isCurrent,
                     fileMissing = track.filename !in localFilenames,
                     removeContentDescription = if (isAllSongs) "Song endgültig löschen" else "Song entfernen",
-                    onPlay = { onPlayTrack(index) },
+                    dragEnabled = dragEnabled,
+                    selectable = selectionMode && !isAllSongs,
+                    selected = originalIndex in effectiveSelected,
+                    onToggleSelect = {
+                        selected = if (originalIndex in selected) {
+                            selected - originalIndex
+                        } else {
+                            selected + originalIndex
+                        }
+                    },
+                    onPlay = { onPlayTrack(originalIndex) },
                     // Entfernen aus einer Playlist geschieht sofort; in "Alle Songs"
                     // loescht derselbe Aufruf die Datei (direkt oder ueber genau EINEN
                     // Android-Systemdialog in AppRoot).
-                    onRemove = { onRemoveTrack(index) },
+                    onRemove = { onRemoveTrack(originalIndex) },
                     onMove = onMoveTrack
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -367,6 +587,10 @@ private fun DetailTrackRow(
     isPlaying: Boolean,
     fileMissing: Boolean,
     removeContentDescription: String = "Song entfernen",
+    dragEnabled: Boolean = true,
+    selectable: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
     onPlay: () -> Unit,
     onRemove: () -> Unit,
     onMove: (Int, Int) -> Unit
@@ -375,16 +599,23 @@ private fun DetailTrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_HEIGHT)
-            .clickable(onClick = onPlay),
+            .clickable(onClick = if (selectable) onToggleSelect else onPlay),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ReorderHandle(
-            indexProvider = { index },
-            itemCountProvider = { itemCount },
-            rowHeight = ROW_HEIGHT,
-            onMove = onMove,
-            contentDescription = "Song verschieben"
-        )
+        if (dragEnabled) {
+            ReorderHandle(
+                indexProvider = { index },
+                itemCountProvider = { itemCount },
+                rowHeight = ROW_HEIGHT,
+                onMove = onMove,
+                contentDescription = "Song verschieben"
+            )
+        } else {
+            Spacer(Modifier.width(12.dp))
+        }
+        if (selectable) {
+            Checkbox(checked = selected, onCheckedChange = { onToggleSelect() })
+        }
         CoverThumb(track.coverUrl, size = 44.dp)
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {

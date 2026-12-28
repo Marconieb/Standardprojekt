@@ -457,3 +457,101 @@ Produktgrenzen (Priorität 2). Die Abweichungen werden hier transparent festgeha
     realer WLAN-/Mobilfunkwechsel und hörbare Lautstärke über echte Lautsprecher.
 12. **Release:** Version `1.6.3` (`versionCode 11`), GitHub-Release `v1.6.3`
     mit Debug- und Release-APK.
+
+## Runde 7: v1.7.0 – Download-Warteschlange, Bibliothek, Player, Tests (28.12.2026)
+
+1. **Persistente Download-Warteschlange:** `DownloadQueueItem`/`DownloadState`
+   (`model/DownloadQueueModels.kt`) und `DownloadQueueStore` speichern die
+   Warteschlange atomar in `filesDir/download_queue.json`; beim Dekodieren
+   werden `RUNNING`-Einträge wieder `QUEUED` (Neustart-sicher).
+   `HomeViewModel.enqueueDownloads`/`processDownloadQueue` arbeiten Einträge
+   nacheinander ab; die Suche zeigt Status (`Wartet · Format`, `Lädt · x %`,
+   `Fehlgeschlagen: …`) sowie „Fehlgeschlagene erneut versuchen (n)“,
+   „Fortsetzen“ (nur wartend und nicht beschäftigt), „Leeren“ und Entfernen
+   (bei laufendem Eintrag deaktiviert).
+2. **Abbruch und Fortschritt:** `sync/DownloadCancelToken` (AtomicBoolean +
+   FFmpegKit-Session-IDs) und `DownloadCancelledException` reichen den Abbruch
+   über `ProgressListener.isCancelled()` bis `ytdlp_bridge.py` (`DownloadCancelled`)
+   und über `FFmpegKit.cancel(sessionId)`; Batch-Importe laufen in
+   `supervisorScope` und behalten bereits fertige Titel. Jeder Titel meldet
+   Fortschritt (Bytes bzw. Konvertierung).
+3. **Mehrfachauswahl in der Suche:** Checkbox/Tippen toggelt
+   `selectedSearchIds`; „Ausgewählte herunterladen (n)“ öffnet den
+   `MultiDownloadTargetDialog` (Titel „1 Song herunterladen“/„n Songs
+   herunterladen“; Ziele bestehende Playlist, neue Playlist oder keine
+   Playlist). Ohne Standardformat wird die Auswahl über `pendingMultiDownload`
+   durch denselben Format-Dialog geführt.
+4. **Duplikatprüfung über Musikordner-Tags:** `LocalLibrary` liest beim Scan
+   Titel/Interpret/Album aus den Tags (auch für vom PC kopierte Dateien);
+   `LibraryLogic.findDuplicate` vergleicht normalisiertes Titel+Interpret-Paar
+   mit Dateinamen-Fallback, wenn Tags fehlen. Der Download-Check nutzt diese
+   Prüfung zusätzlich zur Dateinamenprüfung.
+5. **Direkte Zielformat-Extraktion mit yt-dlp:** technisch nicht umsetzbar, da
+   Chaquopy keine ausführbare ffmpeg-Binary mitbringt und FFmpegKit nur native
+   Bibliotheken/Java-API liefert. Die Pipeline bleibt „yt-dlp lädt Audio-Stream
+   → FFmpegKit konvertiert“; parallele Fragmente (`concurrent_fragment_downloads
+   = 8`), 3 Retries und Wiederholung nach Fehlschlag bleiben erhalten.
+6. **Bibliothek sortieren/filtern/durchsuchen:** `LibrarySort` (Titel,
+   Interpret, Album, Dauer, Format, Hinzugefügt), `LibraryLogic.filterAndSort`
+   mit Suche über Titel/Interpret/Album/Dateiname und Formatfilter (MP3, WAV,
+   FLAC, Andere) in „Alle Songs“; die Anzeige bildet Originalindizes auf
+   `localTracks`/Playlist-Einträge ab. `LibraryLogic.orphanTracks` speist die
+   Karte „Verwaiste Dateien“ in `LibraryScreen` (Anzeigen/Ausblenden, Löschen
+   über `deleteLocalTrack`).
+7. **Playlist-Komfort:** Suchfeld filtert innerhalb der Playlist;
+   Playlist-Mehrfachauswahl (`PlaylistEditLogic.shiftSelection`/
+   `shiftedIndices`, blockiert konsistent am Rand) entfernt oder verschiebt
+   ausgewählte Titel nur in echten Playlists (nicht „Alle Songs“), Drag & Drop
+   ist während Suche/Auswahl deaktiviert. Entfernen aus Playlist und
+   Warteschlange bietet eine Snackbar „Rückgängig“ (`AppRoot`,
+   `restoreTracks`/`restoreQueueItem`, `insertTrackAt`/`removeTracksAt`).
+8. **Lokale JSON-Sicherung per SAF:** Karte „Sicherung“ in den Einstellungen
+   exportiert (`CreateDocument`, `application/json`, Vorschlag
+   `onspot-sicherung.json`) und importiert (`OpenDocument`) den App-Datenbestand
+   über `AppStoreCodec` (inkl. Album, `dateAddedMs`, `positionMs`) und
+   `AppDataOps.mergeImported`; keine Cloud, keine Secrets.
+9. **Wiedergabeposition fortsetzen:** `LastPlayed.positionMs` wird alle 5 s aus
+   dem Player-Zustand gespeichert; `PlaybackController.restoreAndPlay(...,
+   startPositionMs)` setzt nach `prepare()` die Startposition, `playFromPlaylist`
+   setzt sie zurück.
+10. **Player-Funktionen:** `PlaybackState` um `playbackSpeed` (0,5×–2,0×,
+    geklemmt) und `sleepTimerRemainingMs`; `setPlaybackSpeed`,
+    `setSleepTimer`/`cancelSleepTimer` pausieren bei Ablauf im 100-ms-Tick.
+    UI: Tempo-Dialog (Slider 0,5–2,0, Schritte 0,25, „Normal (1×)“) und
+    Sleep-Timer-Dialog (15/30/45/60/90 min, Restzeit „Timer m:ss“); Wischen
+    über das Cover nach rechts wechselt zum nächsten Titel, nach links öffnet
+    weiterhin die Playlist-Bearbeitung.
+11. **MediaSession-Warteschlange:** `QueueSessionPlayer` (ForwardingPlayer) und
+    `QueueTimeline` präsentieren die App-Warteschlange als Session-Timeline über
+    dem einen ExoPlayer; der Service erhält Titel/Künstler/Cover/IDs/Dauern und
+    Index über den Custom-Befehl `PlaybackActions.ACTION_SET_QUEUE`, tauscht den
+    Wrapper bei Queue-/Index-/Crossfade-Änderungen und ergänzt
+    `seekToNext/Previous`/`seekTo(index, pos)` über Broadcasts
+    (`ACTION_NEXT_BROADCAST`, `ACTION_PREVIOUS_BROADCAST`,
+    `ACTION_JUMP_BROADCAST`).
+12. **Eigene EQ-Presets und Loudness-Normalisierung:** `EqPresetCodec` speichert
+    Presets zeilenweise als `Name|level,...` in `eq_custom_presets`;
+    `AudioFx.deleteCustomPreset` rückt die Auswahl korrekt nach. Schalter
+    „Lautstärke normalisieren“ (`loudness_normalization`, aus) aktiviert im
+    `TenBandEqualizer` eine RMS-Normalisierung (Ziel 0,12 ≈ −18,4 dBFS, Gain
+    0,25×–2,5×, Glättung 0,2, Stille < 0,004 unverändert); Passthrough nur bei
+    inaktivem EQ und ausgeschalteter Normalisierung. `TenBandEqProcessor`
+    reicht den Zustand durch.
+13. **Einstellungen/Barrierefreiheit:** Schalter tragen ContentDescriptions
+    („Überblendung“, „Download nur über WLAN“, „Equalizer“, „Lautstärke
+    normalisieren“, „Bluetooth-Autostart“).
+14. **Tests und Verifikation:** 92 Unit-Tests grün (neu/erweitert u. a.
+    `AudioFxTest`, `EqPresetCodecTest`, `DownloadQueueCodecTest`,
+    `LibraryLogicTest`, `PlaylistEditLogicTest`, `TenBandEqualizerTest` für
+    Loudness); 22 Compose-Gerätetests grün (`HomeFeedScreenTest`,
+    `SearchScreenTest`, `LibraryScreenTest`, `PlaylistDetailScreenTest`,
+    `PlayerScreenTest`, `QueueScreenTest`, `SettingsScreenTest`,
+    `ProfileScreenTest`) inkl. Smoke-Test je Screen, Löschen, Warteschlange,
+    Settings-Schalter, Suche/Mehrfachauswahl. `quality_check.py --mode quick`,
+    `--mode android`, `--mode ui` grün; `lintDebug` ohne Fehler (32 Warnungen,
+    keine Baseline-Datei); Release-R8-Build (`assembleRelease`) und Start der
+    Release-APK auf dem Emulator erfolgreich. Nicht auf physischer Hardware
+    verifiziert: Bluetooth-Autostart, realer WLAN-/Mobilfunkwechsel,
+    MediaSession in Android Auto/Bluetooth, hörbare Lautstärke/Loudness.
+15. **Release:** Version `1.7.0` (`versionCode 12`), GitHub-Release `v1.7.0`
+    mit Debug- und Release-APK.

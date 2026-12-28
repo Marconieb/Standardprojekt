@@ -98,6 +98,10 @@ class TenBandEqualizer(
     private val lastLevels = ShortArray(TenBandEqSpec.BAND_COUNT)
     private var lastEnabled = false
     private var lastBass = -1
+    private var lastNormalize = false
+    private var normalize = false
+    /** Geglaetteter Verstaerkungsfaktor der Lautheitsregelung. */
+    private var currentGain = 1.0
     private var configured = false
 
     init {
@@ -116,18 +120,25 @@ class TenBandEqualizer(
     }
 
     /** Aktualisiert die Filter, sobald sich Einstellungen geaendert haben. */
-    fun updateConfig(enabled: Boolean, levels: List<Short>, bassStrength: Int) {
+    fun updateConfig(
+        enabled: Boolean,
+        levels: List<Short>,
+        bassStrength: Int,
+        normalizeLoudness: Boolean = false
+    ) {
         val normalized = TenBandEqSpec.normalizeLevels(levels)
         val bass = bassStrength.coerceIn(0, 1000)
         val levelsArray = ShortArray(TenBandEqSpec.BAND_COUNT) { normalized[it] }
         if (configured && enabled == lastEnabled && bass == lastBass &&
-            Arrays.equals(levelsArray, lastLevels)
+            normalizeLoudness == lastNormalize && Arrays.equals(levelsArray, lastLevels)
         ) {
             return
         }
         resetStates()
         lastEnabled = enabled
         lastBass = bass
+        lastNormalize = normalizeLoudness
+        normalize = normalizeLoudness
         System.arraycopy(levelsArray, 0, lastLevels, 0, lastLevels.size)
         bypassAll()
         configured = true
@@ -172,7 +183,8 @@ class TenBandEqualizer(
     fun process(input: ShortBuffer, output: ShortBuffer, frames: Int) {
         val samples = frames * channelCount
         if (samples <= 0) return
-        if (activeCount == 0) {
+        val gain = if (normalize) updateNormalizationGain(input, samples) else 1.0
+        if (activeCount == 0 && !normalize) {
             for (i in 0 until samples) output.put(input.get())
             return
         }
@@ -186,8 +198,28 @@ class TenBandEqualizer(
                 z2[f][channel] = b2[f] * sample - a2[f] * y
                 sample = y
             }
+            sample *= gain
             output.put((sample * 32768.0).roundToInt().coerceIn(-32768, 32767).toShort())
         }
+    }
+
+    /**
+     * Berechnet den geglaetteten Verstaerkungsfaktor fuer die
+     * Lautheitsnormalisierung: RMS des aktuellen Blocks gegen ~-18 dBFS,
+     * begrenzt auf 0.25x..2.5x. Stille Bloecke bleiben unveraendert.
+     */
+    private fun updateNormalizationGain(input: ShortBuffer, samples: Int): Double {
+        val probe = input.duplicate()
+        val count = probe.remaining().coerceAtMost(samples)
+        var sum = 0.0
+        for (i in 0 until count) {
+            val v = probe.get().toDouble() / 32768.0
+            sum += v * v
+        }
+        val rms = sqrt(sum / count.coerceAtLeast(1))
+        val desired = if (rms < 0.004) 1.0 else (NORMALIZE_TARGET_RMS / rms).coerceIn(0.25, 2.5)
+        currentGain += (desired - currentGain) * NORMALIZE_SMOOTHING
+        return currentGain
     }
 
     fun resetStates() {
@@ -195,6 +227,7 @@ class TenBandEqualizer(
             Arrays.fill(z1[f], 0.0)
             Arrays.fill(z2[f], 0.0)
         }
+        currentGain = 1.0
     }
 
     private fun setPeaking(index: Int, freq: Double, gainDb: Double, q: Double): Boolean {
@@ -239,6 +272,9 @@ class TenBandEqualizer(
         private const val BASS_PEAK_Q = 1.1
         private const val BASS_SHELF_SHARE = 0.72
         private const val BASS_PEAK_SHARE = 0.42
+        /** Ziel-RMS fuer die Lautheitsnormalisierung (~ -18,4 dBFS). */
+        const val NORMALIZE_TARGET_RMS = 0.12
+        private const val NORMALIZE_SMOOTHING = 0.2
     }
 }
 
@@ -268,7 +304,12 @@ class TenBandEqProcessor : androidx.media3.common.audio.BaseAudioProcessor() {
         if (remaining <= 0) return
         val eq = equalizer ?: return
         val state = AudioFx.state.value
-        eq.updateConfig(state.enabled, state.bandLevels, state.bassStrength)
+        eq.updateConfig(
+            enabled = state.enabled,
+            levels = state.bandLevels,
+            bassStrength = state.bassStrength,
+            normalizeLoudness = state.loudnessNormalization
+        )
 
         val frameBytes = 2 * channelCount
         val frames = remaining / frameBytes

@@ -88,7 +88,7 @@ class SyncForegroundService : Service() {
             )
             return NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Playlist Sync")
+                .setContentTitle("OnSpot")
                 .setContentText(text)
                 .setContentIntent(openApp)
                 .setOngoing(true)

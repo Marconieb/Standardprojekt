@@ -45,8 +45,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,6 +100,19 @@ fun AppRoot(viewModel: HomeViewModel) {
         if (message != null) {
             snackbarHostState.showSnackbar(message)
         }
+    }
+
+    // Rueckgaengig-Hinweis (Entfernen aus Playlist/Warteschlange).
+    LaunchedEffect(state.undoPrompt) {
+        val message = state.undoPrompt ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = "Rückgängig",
+            withDismissAction = true,
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.onUndo()
+        else viewModel.onUndoPromptDismissed()
     }
 
     val folderPicker = rememberLauncherForActivityResult(
@@ -234,7 +249,13 @@ fun AppRoot(viewModel: HomeViewModel) {
                         onRemoveTrack = { index ->
                             viewModel.removeTrackFromPlaylist(ALL_SONGS_PLAYLIST_ID, index)
                         },
+                        onRemoveTracks = { indices ->
+                            indices.forEach { index ->
+                                viewModel.removeTrackFromPlaylist(ALL_SONGS_PLAYLIST_ID, index)
+                            }
+                        },
                         onMoveTrack = { _, _ -> },
+                        onMoveSelected = { _, _ -> },
                         onAddLocalTrack = { },
                         onRename = { },
                         onDelete = { },
@@ -255,7 +276,13 @@ fun AppRoot(viewModel: HomeViewModel) {
                         onBack = viewModel::closeDetail,
                         onPlayTrack = { index -> viewModel.playPlaylistTrack(detail.id, index) },
                         onRemoveTrack = { index -> viewModel.removeTrackFromPlaylist(detail.id, index) },
+                        onRemoveTracks = { indices ->
+                            viewModel.removeTracksFromPlaylist(detail.id, indices)
+                        },
                         onMoveTrack = { from, to -> viewModel.moveTrackInPlaylist(detail.id, from, to) },
+                        onMoveSelected = { indices, direction ->
+                            viewModel.moveSelectedTracksInPlaylist(detail.id, indices, direction)
+                        },
                         onAddLocalTrack = { filename -> viewModel.addLocalTrackToPlaylist(detail.id, filename) },
                         onRename = { name -> viewModel.renamePlaylist(detail.id, name) },
                         onDelete = {
@@ -290,13 +317,22 @@ fun AppRoot(viewModel: HomeViewModel) {
                                 onCancelSync = viewModel::cancelSync,
                                 onDismissError = viewModel::onDismissError,
                                 onPlayLocalTrack = viewModel::playLocalTrack,
-                                onAddLocalTrackToPlaylist = viewModel::addDownloadedTrackToPlaylist
+                                onAddLocalTrackToPlaylist = viewModel::addDownloadedTrackToPlaylist,
+                                onToggleSearchSelection = viewModel::onToggleSearchSelection,
+                                onClearSearchSelection = viewModel::onClearSearchSelection,
+                                onDownloadSelected = viewModel::downloadSelectedCandidates,
+                                onRetryFailedDownloads = viewModel::retryFailedDownloads,
+                                onRemoveDownloadItem = viewModel::removeDownloadItem,
+                                onClearDownloadQueue = viewModel::clearDownloadQueue,
+                                onResumeDownloadQueue = viewModel::resumeDownloadQueue
                             )
                             AppTab.LIBRARY -> LibraryScreen(
                                 state = state,
                                 onOpenPlaylist = viewModel::openPlaylist,
                                 onCreatePlaylist = viewModel::createPlaylist,
-                                onOpenAllSongs = viewModel::openAllSongs
+                                onOpenAllSongs = viewModel::openAllSongs,
+                                onDeleteLocalTrack = viewModel::deleteLocalTrack,
+                                onPlayLocalTrack = viewModel::playLocalTrack
                             )
                             AppTab.PROFILE -> ProfileScreen(viewModel = viewModel)
                             AppTab.SETTINGS -> SettingsScreen(
@@ -376,7 +412,9 @@ fun AppRoot(viewModel: HomeViewModel) {
 
         // Format-Dialog: nur wenn in den Einstellungen "Keines" als
         // Standardformat eingestellt ist. Einmal pro Download-Vorgang.
-        if (state.pendingImport != null || state.pendingSingleDownload != null) {
+        if (state.pendingImport != null || state.pendingSingleDownload != null ||
+            state.pendingMultiDownload != null
+        ) {
             AlertDialog(
                 onDismissRequest = { viewModel.onDownloadFormatDismissed() },
                 title = { Text("Format wählen") },
@@ -407,7 +445,7 @@ fun AppRoot(viewModel: HomeViewModel) {
                 title = { Text("Lizenz & Hinweise") },
                 text = {
                     Text(
-                        "PlaylistSync – private App für Freunde, Offline-Player ohne Konto und Cloud.\n\n" +
+                        "OnSpot – private App für Freunde, Offline-Player ohne Konto und Cloud.\n\n" +
                             "Songs werden über yt-dlp (GPLv3) von YouTube geladen und per " +
                             "FFmpegKit (LGPLv3) konvertiert. Python via Chaquopy (Apache 2.0).\n\n" +
                             "Wiedergabe nur lokaler Dateien aus deinem Musikordner. " +
@@ -454,7 +492,7 @@ private fun AppHeader(profileName: String?, onProfileClick: () -> Unit) {
         Spacer(Modifier.weight(1f))
         Icon(
             painterResource(R.drawable.ic_notification),
-            contentDescription = "Playlist Sync",
+            contentDescription = "OnSpot",
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(24.dp)
         )

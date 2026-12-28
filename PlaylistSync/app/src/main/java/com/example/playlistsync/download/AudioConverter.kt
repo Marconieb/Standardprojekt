@@ -3,8 +3,10 @@ package com.example.playlistsync.download
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
 import com.example.playlistsync.model.AudioFormat
+import com.example.playlistsync.sync.DownloadCancelToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.CountDownLatch
 
 /**
  * Konvertiert eine lokale Audiodatei (vom YouTube-Download, meist m4a/webm)
@@ -23,10 +25,18 @@ object AudioConverter {
         title: String = "",
         artist: String = "",
         album: String = "",
-        coverPath: String? = null
+        coverPath: String? = null,
+        cancelToken: DownloadCancelToken? = null
     ): Boolean = withContext(Dispatchers.IO) {
         val command = buildCommand(inputPath, outputPath, format, title, artist, album, coverPath)
-        val session = FFmpegKit.execute(command)
+        val latch = CountDownLatch(1)
+        val session = FFmpegKit.executeAsync(command) { _ -> latch.countDown() }
+        cancelToken?.registerFfmpeg(session.sessionId)
+        if (cancelToken?.isCancelled == true) {
+            runCatching { FFmpegKit.cancel(session.sessionId) }
+        }
+        latch.await()
+        cancelToken?.unregisterFfmpeg(session.sessionId)
         ReturnCode.isSuccess(session.returnCode)
     }
 

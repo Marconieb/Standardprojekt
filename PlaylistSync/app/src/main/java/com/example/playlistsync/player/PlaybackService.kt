@@ -37,6 +37,8 @@ object PlaybackActions {
     const val ACTION_PREVIOUS = "playlistsync.PREVIOUS"
     const val ACTION_PREVIOUS_BROADCAST = "playlistsync.PREVIOUS_BROADCAST"
     const val ACTION_SET_FADE = "playlistsync.SET_FADE"
+    const val ACTION_SET_QUEUE = "playlistsync.SET_QUEUE"
+    const val ACTION_JUMP_BROADCAST = "playlistsync.JUMP_BROADCAST"
     const val ACTION_PREPARE_NEXT = "playlistsync.PREPARE_NEXT"
     const val ACTION_CANCEL_CROSSFADE = "playlistsync.CANCEL_CROSSFADE"
     const val ACTION_CROSSFADED_BROADCAST = "playlistsync.CROSSFADED_BROADCAST"
@@ -65,6 +67,11 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var currentPlayer: ExoPlayer
     private var sparePlayer: ExoPlayer? = null
+
+    /** Warteschlange fuer die MediaSession-Timeline (Android Auto/Bluetooth). */
+    private var queueItems: List<MediaItem> = emptyList()
+    private var queueIndex: Int = 0
+    private var sessionPlayer: QueueSessionPlayer? = null
 
     private var fadeMs: Long = 0L
     private var preparedNextUri: String? = null
@@ -111,6 +118,65 @@ class PlaybackService : MediaSessionService() {
             isMainPlayer
         )
         player.setHandleAudioBecomingNoisy(isMainPlayer)
+    }
+
+    /** MediaSession-Ansicht des aktuellen Players inkl. vollstaendiger Warteschlange. */
+    private fun buildSessionPlayer(base: ExoPlayer): QueueSessionPlayer =
+        QueueSessionPlayer(
+            base = base,
+            items = queueItems,
+            currentIndex = queueIndex,
+            currentDurationMs = { base.duration },
+            onNext = {
+                sendBroadcast(
+                    Intent(PlaybackActions.ACTION_NEXT_BROADCAST).setPackage(packageName)
+                )
+            },
+            onPrevious = {
+                sendBroadcast(
+                    Intent(PlaybackActions.ACTION_PREVIOUS_BROADCAST).setPackage(packageName)
+                )
+            },
+            onJump = { index, positionMs ->
+                sendBroadcast(
+                    Intent(PlaybackActions.ACTION_JUMP_BROADCAST)
+                        .putExtra("index", index)
+                        .putExtra("position_ms", positionMs)
+                        .setPackage(packageName)
+                )
+            }
+        )
+
+    /** Session-Player nach Queue-/Index-Aenderung oder Player-Tausch neu setzen. */
+    private fun refreshSessionPlayer() {
+        val wrapper = buildSessionPlayer(currentPlayer)
+        sessionPlayer = wrapper
+        mediaSession?.setPlayer(wrapper)
+    }
+
+    /** Warteschlange vom Controller uebernehmen (Titel, Interpreten, Cover, Index). */
+    private fun handleSetQueue(args: Bundle) {
+        val titles = args.getStringArrayList("titles").orEmpty()
+        val artists = args.getStringArrayList("artists").orEmpty()
+        val artworks = args.getStringArrayList("artworks").orEmpty()
+        val ids = args.getStringArrayList("ids").orEmpty()
+        val durations = args.getLongArray("durations") ?: longArrayOf()
+        queueItems = titles.indices.map { i ->
+            val metadata = MediaMetadata.Builder()
+                .setTitle(titles.getOrNull(i).orEmpty())
+                .setArtist(artists.getOrNull(i).orEmpty())
+                .setArtworkUri(
+                    artworks.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                )
+                .setDurationMs(durations.getOrNull(i) ?: 0L)
+                .build()
+            MediaItem.Builder()
+                .setMediaId(ids.getOrNull(i).orEmpty())
+                .setMediaMetadata(metadata)
+                .build()
+        }
+        queueIndex = args.getInt("index", 0).coerceIn(0, maxOf(0, queueItems.lastIndex))
+        refreshSessionPlayer()
     }
 
     override fun onCreate() {
@@ -165,7 +231,8 @@ class PlaybackService : MediaSessionService() {
             }
         )
 
-        mediaSession = MediaSession.Builder(this, currentPlayer)
+        val initialSessionPlayer = buildSessionPlayer(currentPlayer).also { sessionPlayer = it }
+        mediaSession = MediaSession.Builder(this, initialSessionPlayer)
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
@@ -182,6 +249,7 @@ class PlaybackService : MediaSessionService() {
                         .add(SessionCommand(PlaybackActions.ACTION_PREVIOUS, Bundle.EMPTY))
                         .add(SessionCommand(PlaybackActions.ACTION_NEXT, Bundle.EMPTY))
                         .add(SessionCommand(PlaybackActions.ACTION_SET_FADE, Bundle.EMPTY))
+                        .add(SessionCommand(PlaybackActions.ACTION_SET_QUEUE, Bundle.EMPTY))
                         .add(SessionCommand(PlaybackActions.ACTION_PREPARE_NEXT, Bundle.EMPTY))
                         .add(SessionCommand(PlaybackActions.ACTION_CANCEL_CROSSFADE, Bundle.EMPTY))
                         .build()
@@ -210,6 +278,7 @@ class PlaybackService : MediaSessionService() {
                             fadeMs = args.getLong("fade_ms", 0L).coerceIn(0L, 12_000L)
                             if (fadeMs <= 0L) cancelCrossfade()
                         }
+                        PlaybackActions.ACTION_SET_QUEUE -> handleSetQueue(args)
                         PlaybackActions.ACTION_PREPARE_NEXT -> prepareNext(args)
                         PlaybackActions.ACTION_CANCEL_CROSSFADE -> cancelCrossfade()
                     }
@@ -324,10 +393,11 @@ class PlaybackService : MediaSessionService() {
         crossfading = false
         preparedNextUri = null
         // Session auf den Reserve-Player tauschen, alten Player als
-        // neuen Reserve-Player behalten.
-        mediaSession?.setPlayer(next)
+        // neuen Reserve-Player behalten. Die Session sieht die neue
+        // Wrapper-Ansicht mit der vollstaendigen Warteschlange.
         currentPlayer = next
         sparePlayer = old
+        refreshSessionPlayer()
         // Rollen tauschen: Neuer Haupt-Player fordert Fokus an, alter
         // (jetzt Reserve) nicht mehr.
         applyAudioSettings(next, true)

@@ -27,6 +27,9 @@ object YtDlpBridge {
     /** Wird aus Python per progress_listener.onProgress(...) aufgerufen - Name muss exakt passen. */
     interface ProgressListener {
         fun onProgress(status: String, downloadedBytes: Long, totalBytes: Long)
+
+        /** Wird aus Python vor jedem Fortschritt abgefragt; true bricht den Download ab. */
+        fun isCancelled(): Boolean = false
     }
 
     private fun module(): com.chaquo.python.PyObject =
@@ -55,12 +58,15 @@ object YtDlpBridge {
         videoUrl: String,
         outputDir: String,
         outputBaseName: String,
+        isCancelled: () -> Boolean = { false },
         onProgress: (downloaded: Long, total: Long) -> Unit
     ): DownloadedAudio = withContext(Dispatchers.IO) {
         val listener = object : ProgressListener {
             override fun onProgress(status: String, downloadedBytes: Long, totalBytes: Long) {
                 onProgress(downloadedBytes, totalBytes)
             }
+
+            override fun isCancelled(): Boolean = isCancelled()
         }
         val json = module()
             .callAttr("download_audio", videoUrl, outputDir, outputBaseName, listener)

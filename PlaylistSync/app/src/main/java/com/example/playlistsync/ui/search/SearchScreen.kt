@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.playlistsync.download.MatchScorer
+import com.example.playlistsync.model.DownloadState
 import com.example.playlistsync.model.LibraryTrack
 import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.model.PlaylistLinkParser
@@ -66,10 +68,18 @@ fun SearchScreen(
     onCancelSync: () -> Unit,
     onDismissError: () -> Unit,
     onPlayLocalTrack: (String) -> Unit = {},
-    onAddLocalTrackToPlaylist: (String, String?, String?) -> Unit = { _, _, _ -> }
+    onAddLocalTrackToPlaylist: (String, String?, String?) -> Unit = { _, _, _ -> },
+    onToggleSearchSelection: (String) -> Unit = {},
+    onClearSearchSelection: () -> Unit = {},
+    onDownloadSelected: (String?, String?) -> Unit = { _, _ -> },
+    onRetryFailedDownloads: () -> Unit = {},
+    onRemoveDownloadItem: (String) -> Unit = {},
+    onClearDownloadQueue: () -> Unit = {},
+    onResumeDownloadQueue: () -> Unit = {}
 ) {
     val playlistLink = PlaylistLinkParser.parse(state.songQuery)
     var pendingCandidate by remember { mutableStateOf<MatchScorer.Candidate?>(null) }
+    var pendingMulti by remember { mutableStateOf(false) }
     var pendingLocal by remember { mutableStateOf<LibraryTrack?>(null) }
     val offlineTracks = remember(state.localTracks, state.songQuery) {
         val query = state.songQuery.trim().lowercase()
@@ -152,7 +162,7 @@ fun SearchScreen(
                             TextButton(onClick = onCancelSync) { Text("Abbrechen") }
                         }
                         Spacer(Modifier.height(8.dp))
-                        if (state.progressTotal > 0) {
+                        if (state.progressTotal > 1) {
                             LinearProgressIndicator(
                                 progress = {
                                     (state.progressCurrent.toFloat() / state.progressTotal.toFloat())
@@ -160,8 +170,102 @@ fun SearchScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        } else if (state.progressTotal == 1) {
+                            LinearProgressIndicator(
+                                progress = { state.currentItemProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        }
+
+        // Persistente Download-Warteschlange (ueberlebt App-Neustart)
+        if (state.downloadQueue.isNotEmpty()) {
+            val failedCount = state.downloadQueue.count { it.state == DownloadState.FAILED }
+            val queuedCount = state.downloadQueue.count { it.state == DownloadState.QUEUED }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppleSectionHeader(
+                        "Download-Warteschlange",
+                        "${state.downloadQueue.size} Auftrag/Aufträge"
+                    )
+                    if (failedCount > 0) {
+                        TextButton(
+                            onClick = onRetryFailedDownloads,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Fehlgeschlagene erneut versuchen ($failedCount)")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (queuedCount > 0 && !state.isBusy) {
+                            TextButton(onClick = onResumeDownloadQueue) {
+                                Text("Fortsetzen")
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = onClearDownloadQueue) {
+                            Text("Leeren")
+                        }
+                    }
+                }
+            }
+            items(state.downloadQueue, key = { "dq_${it.id}" }) { item ->
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (item.state == DownloadState.FAILED)
+                            MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    item.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val status = when (item.state) {
+                                    DownloadState.QUEUED -> "Wartet · ${item.format.label}"
+                                    DownloadState.RUNNING ->
+                                        "Lädt · ${(item.progress * 100).toInt()} %"
+                                    DownloadState.FAILED -> "Fehlgeschlagen: ${item.error ?: "Unbekannter Fehler"}"
+                                }
+                                Text(
+                                    status,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (item.state == DownloadState.FAILED)
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemoveDownloadItem(item.id) },
+                                enabled = item.state != DownloadState.RUNNING
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Download entfernen")
+                            }
+                        }
+                        if (item.state == DownloadState.RUNNING) {
+                            Spacer(Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { item.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
@@ -306,18 +410,55 @@ fun SearchScreen(
         }
 
         if (!state.isOffline && state.searchResults.isNotEmpty()) {
-            item { AppleSectionHeader("Songs", "${state.searchResults.size} Treffer – zum Speichern herunterladen") }
+            val selectedCount = state.searchResults.count { it.videoId in state.selectedSearchIds }
+            item {
+                AppleSectionHeader(
+                    "Songs",
+                    if (selectedCount > 0) "$selectedCount ausgewählt von ${state.searchResults.size}"
+                    else "${state.searchResults.size} Treffer – zum Speichern herunterladen"
+                )
+            }
+            if (selectedCount > 0) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppleButton(
+                            text = "Ausgewählte herunterladen ($selectedCount)",
+                            onClick = { pendingMulti = true },
+                            enabled = !state.isBusy,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onClearSearchSelection) {
+                            Text("Auswahl aufheben")
+                        }
+                    }
+                }
+            }
             items(state.searchResults, key = { "yt_${it.videoId}" }) { candidate ->
                 val parsed = TrackMetadata.parse(candidate.title, candidate.channel)
+                val selected = candidate.videoId in state.selectedSearchIds
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (selected)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        onToggleSearchSelection(candidate.videoId)
+                    }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Checkbox(
+                            checked = selected,
+                            onCheckedChange = { onToggleSearchSelection(candidate.videoId) }
+                        )
                         CoverThumb(
                             url = "https://i.ytimg.com/vi/${candidate.videoId}/hqdefault.jpg",
                             size = 48.dp
@@ -356,6 +497,18 @@ fun SearchScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
+    if (pendingMulti) {
+        MultiDownloadTargetDialog(
+            count = state.searchResults.count { it.videoId in state.selectedSearchIds },
+            playlists = state.playlists,
+            onDismiss = { pendingMulti = false },
+            onConfirm = { targetPlaylistId, newPlaylistName ->
+                pendingMulti = false
+                onDownloadSelected(targetPlaylistId, newPlaylistName)
+            }
+        )
+    }
+
     pendingCandidate?.let { candidate ->
         DownloadTargetDialog(
             candidate = candidate,
@@ -379,6 +532,76 @@ fun SearchScreen(
             }
         )
     }
+}
+
+/** Zielauswahl fuer mehrere ausgewaehlte Suchergebnisse. */
+@Composable
+private fun MultiDownloadTargetDialog(
+    count: Int,
+    playlists: List<Playlist>,
+    onDismiss: () -> Unit,
+    onConfirm: (targetPlaylistId: String?, newPlaylistName: String?) -> Unit
+) {
+    var selected by remember { mutableStateOf("none") }
+    var newName by remember { mutableStateOf("") }
+    val confirmEnabled = selected != "new" || newName.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (count == 1) "1 Song herunterladen" else "$count Songs herunterladen") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Text(
+                    "Wohin sollen die ausgewählten Songs?",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.height(8.dp))
+                TargetOption(
+                    label = "Keine Playlist (nur Musikordner)",
+                    selected = selected == "none",
+                    onSelect = { selected = "none" }
+                )
+                playlists.forEach { playlist ->
+                    TargetOption(
+                        label = "Playlist: ${playlist.name}",
+                        selected = selected == playlist.id,
+                        onSelect = { selected = playlist.id }
+                    )
+                }
+                TargetOption(
+                    label = "Neue Playlist",
+                    selected = selected == "new",
+                    onSelect = { selected = "new" }
+                )
+                if (selected == "new") {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Name der neuen Playlist") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    when (selected) {
+                        "none" -> onConfirm(null, null)
+                        "new" -> onConfirm(null, newName.trim())
+                        else -> onConfirm(selected, null)
+                    }
+                },
+                enabled = confirmEnabled
+            ) { Text("Herunterladen") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+        }
+    )
 }
 
 /** Zielauswahl fuer einen bereits heruntergeladenen Song (Offline-Suche). */

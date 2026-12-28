@@ -135,6 +135,7 @@ object StorageManager {
                 if (child.isDirectory) {
                     walk(child, rel)
                 } else if (child.isFile && LocalLibrary.isSupportedAudio(name)) {
+                    val tags = if (loadCovers) readAudioTags(context, null, child.uri) else null
                     val cover = if (loadCovers) {
                         val sidecar = findSidecarDocument(images, name)?.uri?.toString()
                         resolveScanCover(
@@ -151,7 +152,12 @@ object StorageManager {
                             filename = rel,
                             uri = child.uri.toString(),
                             mimeType = child.type,
-                            coverUrl = cover
+                            title = tags?.title,
+                            artist = tags?.artist,
+                            durationMs = tags?.durationMs ?: 0L,
+                            coverUrl = cover,
+                            album = tags?.album,
+                            dateAddedMs = runCatching { child.lastModified() }.getOrDefault(0L)
                         )
                     )
                 }
@@ -175,7 +181,9 @@ object StorageManager {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DATE_MODIFIED
+            MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DATE_ADDED
         )
         // Verzeichnis-Inhalte einmal cachen (fuer Sidecar-Cover wie cover.jpg).
         val dirCache = mutableMapOf<String, List<File>>()
@@ -207,6 +215,8 @@ object StorageManager {
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
                 val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
                 val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+                val albumNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                val addedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
                 while (cursor.moveToNext()) {
                     val display = cursor.getString(nameCol) ?: continue
                     val relPath = cursor.getString(relCol) ?: continue
@@ -219,8 +229,10 @@ object StorageManager {
                     val artist = cursor.getString(artistCol)?.takeIf {
                         it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true)
                     }
+                    val album = if (albumNameCol >= 0) cursor.getString(albumNameCol)?.takeIf { it.isNotBlank() } else null
                     val file = File(root, relative)
                     val stamp = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                    val addedSec = if (addedCol >= 0) cursor.getLong(addedCol) else 0L
                     val albumId = if (albumCol >= 0) cursor.getLong(albumCol) else -1L
                     val cover = if (loadCovers) {
                         resolveScanCover(
@@ -233,14 +245,22 @@ object StorageManager {
                             albumId = albumId
                         )
                     } else null
+                    // MediaStore-Tags sind bei vom PC kopierten Dateien teils leer
+                    // oder veraltet: dann direkt aus den Datei-Tags lesen.
+                    val tags = if (loadCovers && (title == null || artist == null || album == null)) {
+                        readAudioTags(context, file, Uri.parse(uri))
+                    } else null
                     result[relative] = ScannedAudio(
                         filename = relative,
                         uri = uri,
                         mimeType = cursor.getString(mimeCol),
-                        title = title,
-                        artist = artist,
-                        durationMs = cursor.getLong(durationCol).coerceAtLeast(0L),
-                        coverUrl = cover
+                        title = title ?: tags?.title,
+                        artist = artist ?: tags?.artist,
+                        durationMs = cursor.getLong(durationCol).coerceAtLeast(0L)
+                            .takeIf { it > 0L } ?: (tags?.durationMs ?: 0L),
+                        coverUrl = cover,
+                        album = album ?: tags?.album,
+                        dateAddedMs = (addedSec.takeIf { it > 0L }?.times(1000L)) ?: (stamp * 1000L)
                     )
                 }
             }
@@ -255,21 +275,28 @@ object StorageManager {
                     walk(child, rel)
                 } else if (child.isFile && LocalLibrary.isSupportedAudio(child.name)) {
                     if (!result.containsKey(rel)) {
+                        val fileUri = Uri.fromFile(child)
+                        val tags = if (loadCovers) readAudioTags(context, child, null) else null
                         val cover = if (loadCovers) {
                             resolveScanCover(
                                 context = context,
                                 filename = rel,
                                 file = child,
-                                contentUri = Uri.fromFile(child),
+                                contentUri = fileUri,
                                 stamp = child.lastModified() / 1000L,
                                 sidecarUrl = sidecarFor(child)
                             )
                         } else null
                         result[rel] = ScannedAudio(
                             filename = rel,
-                            uri = Uri.fromFile(child).toString(),
+                            uri = fileUri.toString(),
                             mimeType = LocalLibrary.mimeTypeForExtension(child.name),
-                            coverUrl = cover
+                            title = tags?.title,
+                            artist = tags?.artist,
+                            durationMs = tags?.durationMs ?: 0L,
+                            coverUrl = cover,
+                            album = tags?.album,
+                            dateAddedMs = child.lastModified().coerceAtLeast(0L)
                         )
                     }
                 }
@@ -351,6 +378,47 @@ object StorageManager {
             ).toString()
         }
         return null
+    }
+
+    /** Aus Datei-Tags gelesene Metadaten (fuer Duplikatpruefung und Bibliothek). */
+    private data class AudioTags(
+        val title: String?,
+        val artist: String?,
+        val album: String?,
+        val durationMs: Long
+    )
+
+    /** Liest Titel, Interpret, Album und Dauer direkt aus den Datei-Tags. */
+    private fun readAudioTags(context: Context, file: File?, contentUri: Uri?): AudioTags? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            var dataSet = false
+            if (file != null && file.exists() && file.canRead()) {
+                dataSet = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
+            }
+            if (!dataSet && contentUri != null) {
+                dataSet = runCatching {
+                    retriever.setDataSource(context.applicationContext, contentUri)
+                }.isSuccess
+            }
+            if (!dataSet) return null
+            fun meta(key: Int): String? =
+                retriever.extractMetadata(key)?.trim()?.takeIf {
+                    it.isNotEmpty() && !it.equals("<unknown>", ignoreCase = true)
+                }
+            AudioTags(
+                title = meta(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                artist = meta(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?: meta(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
+                album = meta(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                durationMs = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            )
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     /** Liest ein in der Audiodatei eingebettetes Cover (Bytes) aus. */

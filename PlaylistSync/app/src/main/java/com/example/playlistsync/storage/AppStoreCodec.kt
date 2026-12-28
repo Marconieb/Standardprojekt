@@ -48,6 +48,8 @@ object AppStoreCodec {
             m.coverUrl?.let { o.addProperty("coverUrl", it) }
             m.youtubeId?.let { o.addProperty("youtubeId", it) }
             o.addProperty("source", m.source)
+            o.addProperty("album", m.album)
+            o.addProperty("dateAddedMs", m.dateAddedMs)
             meta.add(key, o)
         }
         root.add("trackMeta", meta)
@@ -60,6 +62,7 @@ object AppStoreCodec {
             o.addProperty("artist", lp.artist)
             lp.coverUrl?.let { o.addProperty("coverUrl", it) }
             o.addProperty("updatedAt", lp.updatedAt)
+            o.addProperty("positionMs", lp.positionMs)
             root.add("lastPlayed", o)
         }
         return gson.toJson(root)
@@ -94,6 +97,8 @@ object AppStoreCodec {
         t.youtubeId?.let { addProperty("youtubeId", it) }
         addProperty("source", t.source)
         t.remoteTrackId?.let { addProperty("remoteTrackId", it) }
+        addProperty("album", t.album)
+        addProperty("dateAddedMs", t.dateAddedMs)
     }
 
     private fun decodePlaylist(el: JsonElement): Playlist? {
@@ -132,7 +137,9 @@ object AppStoreCodec {
             coverUrl = o.str("coverUrl")?.takeIf { it.isNotBlank() },
             youtubeId = o.str("youtubeId")?.takeIf { it.isNotBlank() },
             source = o.str("source")?.takeIf { it.isNotBlank() } ?: "local",
-            remoteTrackId = o.str("remoteTrackId")?.takeIf { it.isNotBlank() }
+            remoteTrackId = o.str("remoteTrackId")?.takeIf { it.isNotBlank() },
+            album = o.str("album")?.trim().orEmpty(),
+            dateAddedMs = (o.long("dateAddedMs") ?: 0L).coerceAtLeast(0L)
         )
     }
 
@@ -142,7 +149,9 @@ object AppStoreCodec {
         durationMs = (o.long("durationMs") ?: 0L).coerceAtLeast(0L),
         coverUrl = o.str("coverUrl")?.takeIf { it.isNotBlank() },
         youtubeId = o.str("youtubeId")?.takeIf { it.isNotBlank() },
-        source = o.str("source")?.takeIf { it.isNotBlank() } ?: "local"
+        source = o.str("source")?.takeIf { it.isNotBlank() } ?: "local",
+        album = o.str("album")?.trim().orEmpty(),
+        dateAddedMs = (o.long("dateAddedMs") ?: 0L).coerceAtLeast(0L)
     )
 
     private fun decodeLastPlayed(o: JsonObject): LastPlayed = LastPlayed(
@@ -151,7 +160,8 @@ object AppStoreCodec {
         title = o.str("title").orEmpty(),
         artist = o.str("artist").orEmpty(),
         coverUrl = o.str("coverUrl")?.takeIf { it.isNotBlank() },
-        updatedAt = (o.long("updatedAt") ?: 0L).coerceAtLeast(0L)
+        updatedAt = (o.long("updatedAt") ?: 0L).coerceAtLeast(0L),
+        positionMs = (o.long("positionMs") ?: 0L).coerceAtLeast(0L)
     )
 
     private fun JsonObject.obj(key: String): JsonObject? {
@@ -234,6 +244,53 @@ object AppDataOps {
             if (moved === playlist.tracks) playlist else playlist.copy(tracks = moved)
         }
 
+    /** Fuegt einen Titel an einer Position wieder ein (fuer Rueckgaengig nach Entfernen). */
+    fun insertTrackAt(data: AppData, playlistId: String, index: Int, track: Track): AppData =
+        updatePlaylist(data, playlistId) { playlist ->
+            val list = playlist.tracks.toMutableList()
+            list.add(index.coerceIn(0, list.size), track)
+            playlist.copy(tracks = list)
+        }
+
+    /** Entfernt alle Titel an den gegebenen Indizes. */
+    fun removeTracksAt(data: AppData, playlistId: String, indices: Set<Int>): AppData =
+        updatePlaylist(data, playlistId) { playlist ->
+            playlist.copy(tracks = playlist.tracks.filterIndexed { index, _ -> index !in indices })
+        }
+
+    /** Setzt die Titel-Reihenfolge einer Playlist (fuer Mehrfach-Verschieben). */
+    fun setPlaylistTracks(data: AppData, playlistId: String, tracks: List<Track>): AppData =
+        updatePlaylist(data, playlistId) { playlist -> playlist.copy(tracks = tracks) }
+
+    /** Stellt entfernte Titel an ihren alten Positionen wieder her. */
+    fun restoreTracks(
+        data: AppData,
+        playlistId: String,
+        removed: List<Pair<Int, Track>>
+    ): AppData = updatePlaylist(data, playlistId) { playlist ->
+        val list = playlist.tracks.toMutableList()
+        removed.sortedBy { it.first }.forEach { (index, track) ->
+            list.add(index.coerceIn(0, list.size), track)
+        }
+        playlist.copy(tracks = list)
+    }
+
+    /**
+     * Fuehrt einen JSON-Import mit den lokalen Daten zusammen: vorhandene
+     * Playlists mit gleicher ID werden durch die importierte Fassung ersetzt,
+     * neue Playlists kommen hinzu; Metadaten werden ergaenzt.
+     */
+    fun mergeImported(current: AppData, imported: AppData): AppData {
+        val importedById = imported.playlists.associateBy { it.id }
+        val existingIds = current.playlists.map { it.id }.toSet()
+        val playlists = current.playlists.map { importedById[it.id] ?: it } +
+            imported.playlists.filter { it.id !in existingIds }
+        return current.copy(
+            playlists = playlists,
+            trackMeta = current.trackMeta + imported.trackMeta
+        )
+    }
+
     /**
      * Entfernt einen Song ueberall: aus jeder Playlist, aus dem
      * Metadaten-Cache und aus "zuletzt gehoert" (fuer endgueltiges Loeschen).
@@ -255,7 +312,9 @@ object AppDataOps {
             durationMs = track.durationMs,
             coverUrl = track.coverUrl,
             youtubeId = track.youtubeId,
-            source = track.source
+            source = track.source,
+            album = track.album,
+            dateAddedMs = track.dateAddedMs
         ))
     )
 

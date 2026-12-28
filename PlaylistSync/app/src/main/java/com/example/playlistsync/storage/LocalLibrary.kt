@@ -15,7 +15,9 @@ data class ScannedAudio(
     val artist: String? = null,
     val durationMs: Long = 0L,
     /** Aus dem Musikordner gelesenes Album-Cover (eingebettet oder Sidecar-Datei). */
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val album: String? = null,
+    val dateAddedMs: Long = 0L
 )
 
 /**
@@ -67,6 +69,12 @@ object LocalLibrary {
         // gecachten (ggf. Online-)Cover: funktioniert damit auch offline.
         val cover = scanned.coverUrl?.takeIf { it.isNotBlank() }
             ?: cached?.coverUrl?.takeIf { it.isNotBlank() }
+        val album = cached?.album?.takeIf { it.isNotBlank() }
+            ?: scanned.album?.trim()?.takeIf { it.isNotBlank() }
+            ?: ""
+        val dateAdded = scanned.dateAddedMs.takeIf { it > 0L }
+            ?: cached?.dateAddedMs?.takeIf { it > 0L }
+            ?: 0L
         return LibraryTrack(
             id = scanned.filename,
             filename = scanned.filename,
@@ -76,7 +84,9 @@ object LocalLibrary {
             durationMs = duration,
             coverUrl = cover,
             youtubeId = cached?.youtubeId,
-            source = cached?.source ?: "local"
+            source = cached?.source ?: "local",
+            album = album,
+            dateAddedMs = dateAdded
         )
     }
 

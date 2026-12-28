@@ -1,7 +1,7 @@
 # Projektüberblick
 
 PlaylistSync ist eine native Android-App mit Kotlin und Jetpack Compose
-(v1.6.3). Sie ist ein Offline-Musikplayer mit lokaler Bibliothek,
+(v1.7.0). Sie ist ein Offline-Musikplayer mit lokaler Bibliothek,
 editierbaren Playlists und Spotify-ähnlicher Warteschlange. Spotify und Deezer
 liefern nur Metadaten bzw. Playlist-Links; einzelne Songs und Playlist-Links
 werden über yt-dlp heruntergeladen und im gemeinsamen Musikordner gespeichert.
@@ -22,4 +22,4 @@ Originaldokumenten. Bei Änderungen diese zuerst prüfen.
 - [Architektur](architektur.md)
 - [README](../../README.md)
 
-Stand: 2026-12-27 (v1.6.3).
+Stand: 2026-12-28 (v1.7.0).

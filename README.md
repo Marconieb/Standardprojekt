@@ -1,11 +1,11 @@
-# PlaylistSync (Android) – v1.6.3
+# PlaylistSync (Android) – v1.7.0
 
 Native Android-App (Kotlin + Jetpack Compose): **Offline-Musikplayer** mit
 lokaler Bibliothek, editierbaren Playlists und Spotify-ähnlicher Warteschlange.
 Spotify und Deezer dienen nur als Metadaten- und Playlist-Link-Quellen;
 Musik wird ausschließlich aus dem lokalen Musikordner abgespielt.
 
-![Version](https://img.shields.io/badge/version-1.6.3-2ea44f?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.7.0-2ea44f?style=flat-square)
 ![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029)-3DDC84?style=flat-square)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?style=flat-square)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material3-4285F4?style=flat-square)
@@ -28,18 +28,30 @@ Musik wird ausschließlich aus dem lokalen Musikordner abgespielt.
   ein bereits enthaltener Titel nicht erneut eingefügt. Drag & Drop sortiert,
   X entfernt, „+“ fügt lokale Titel/Downloads an wählbarer Position ein.
   Änderungen gelten nur für die Sitzung und verändern keine Playlist; beim
-  Neustart wird die Warteschlange neu erzeugt.
-- **Playlists:** Erstellen, umbenennen, löschen, filtern; Songs aus dem lokalen
-  Musikordner (inkl. Downloads) hinzufügen, entfernen und per Drag & Drop
-  sortieren. In „Alle Songs“ löscht X endgültig ohne zusätzliche App-Rückfrage
-  (app-eigene Dateien direkt, fremde über genau einen Android-Systemdialog).
-  Importierte Playlists lassen sich manuell mit ihrer Quelle abgleichen. Kein
-  automatischer Abgleich beim App-Start.
-- **Suche & Download:** Einzel-Song-Suche über yt-dlp. Ein Suchtreffer kann in
-  eine bestehende/neue Playlist oder ohne Playlist in den Musikordner
-  heruntergeladen werden. Downloads laufen parallel (bis zu 4 Titel) mit
-  yt-dlp-Retries und parallelen Fragmenten. Keine Playlist-/Band-Suche, keine
-  Online-Vorschläge, kein Radio, kein Webplayer.
+  Neustart wird die Warteschlange neu erzeugt. Entfernen bietet eine
+  Rückgängig-Snackbar.
+- **Playlists & Bibliothek:** Erstellen, umbenennen, löschen, filtern; Songs aus
+  dem lokalen Musikordner (inkl. Downloads) hinzufügen, entfernen und per
+  Drag & Drop sortieren. Songsuche innerhalb der Playlist, Mehrfachauswahl zum
+  Entfernen/Verschieben und Rückgängig-Snackbar beim Entfernen. „Alle Songs“
+  lässt sich nach Titel, Interpret, Album, Dauer, Format und Hinzugefügt
+  sortieren, durchsuchen und nach Format filtern; verwaiste Dateien werden
+  angezeigt und können aufgeräumt werden. In „Alle Songs“ löscht X endgültig
+  ohne zusätzliche App-Rückfrage (app-eigene Dateien direkt, fremde über genau
+  einen Android-Systemdialog). Importierte Playlists lassen sich manuell mit
+  ihrer Quelle abgleichen. Kein automatischer Abgleich beim App-Start.
+- **Suche & Download:** Einzel-Song-Suche über yt-dlp mit Mehrfachauswahl. Jeder
+  Treffer oder die Auswahl landet in einer bestehenden/neuen Playlist oder ohne
+  Playlist im Musikordner. Die Download-Warteschlange übersteht einen
+  App-Neustart, zeigt Fortschritt je Titel, ist abbrechbar und bietet
+  „Fehlgeschlagene erneut versuchen“, „Fortsetzen“, „Leeren“ und Entfernen.
+  Duplikate werden über Dateinamen und die Tags (Titel/Interpret) im
+  Musikordner erkannt, auch bei vom PC kopierten Dateien. Importe laden bis zu
+  4 Titel parallel mit yt-dlp-Retries und parallelen Fragmenten. Keine
+  Playlist-/Band-Suche, keine Online-Vorschläge, kein Radio, kein Webplayer.
+- **Sicherung:** Lokale JSON-Sicherung (Playlists, Metadaten, zuletzt
+  gespielter Titel inkl. Position) per Android-Dateidialog exportieren und
+  importieren; keine Cloud.
 - **Download nur über WLAN:** In den Einstellungen aktivierbar; blockiert
   Import, Abgleich und Einzeldownload ohne echte WLAN-Verbindung mit Hinweis
   (Suche bleibt möglich).
@@ -48,10 +60,14 @@ Musik wird ausschließlich aus dem lokalen Musikordner abgespielt.
   automatisch herunter (parallel, einmaliger Retry, Reihenfolge bleibt erhalten).
 - **Player:** Media3-Hintergrundwiedergabe mit Benachrichtigung, Seek, direktem
   Vor/Zurück, Shuffle, Wiederholung, 10-Band-Equalizer (logarithmisch 20 Hz bis
-  10 kHz), Bassverstärkung (bis +18 dB auf Low-Shelf 70 Hz + Peak 160 Hz,
-  unabhängig vom EQ) und echter Zweiphasen-Überblendung mit Fade-in beim
-  Wiederabspielen. Play aus Benachrichtigung/Sperrbildschirm startet hörbar.
-  Mini-Player ist überall außer im Vollbild-Player sichtbar.
+  10 kHz) mit eigenen speicherbaren Presets, Loudness-Normalisierung und
+  Bassverstärkung (bis +18 dB auf Low-Shelf 70 Hz + Peak 160 Hz, unabhängig vom
+  EQ) sowie echter Zweiphasen-Überblendung mit Fade-in beim Wiederabspielen.
+  Wiedergabeposition wird gemerkt und nach App-Neustart fortgesetzt; Tempo
+  0,5–2×, Sleep-Timer, Cover-Wisch nach rechts (nächster Titel) und
+  MediaSession-Warteschlange für Android Auto/Bluetooth. Play aus
+  Benachrichtigung/Sperrbildschirm startet hörbar. Mini-Player ist überall außer
+  im Vollbild-Player sichtbar.
 - **Bluetooth-Autostart:** In den Einstellungen aktivierbar; nach
   Berechtigungsabfrage (Android 12+) lassen sich gekoppelte Geräte wählen. Die
   App startet automatisch, wenn eines der gewählten Geräte verbindet.
@@ -69,22 +85,26 @@ Musik wird ausschließlich aus dem lokalen Musikordner abgespielt.
 - **UI:** Kotlin + Jetpack Compose/Material 3, zentrale Zustandsverwaltung in
   `ui/home/HomeViewModel.kt`; Navigation/Shell in `ui/AppRoot.kt`.
 - **Player & Warteschlange:** `player/PlaybackController.kt` (Media3
-  `MediaController`), `player/PlaybackService.kt`, reine testbare
-  Warteschlangenlogik in `player/QueueLogic.kt`, Queue-UI in
-  `ui/player/QueueScreen.kt`.
+  `MediaController`), `player/PlaybackService.kt`, `player/QueueSessionPlayer.kt`
+  (MediaSession-Timeline), reine testbare Warteschlangenlogik in
+  `player/QueueLogic.kt`, Queue-UI in `ui/player/QueueScreen.kt`, Equalizer in
+  `player/TenBandEqualizer.kt` + `player/EqPresetCodec.kt`.
 - **Suche/Import/Sync:** `sync/PlaylistSyncManager.kt` (Einzeldownload,
-  Playlist-Import, manueller Abgleich), `spotify/SpotifyRepository.kt`
-  (öffentliches Embed + anonymer Token + `spclient`, ohne Login/Client-ID/
-  Premium), `deezer/DeezerRepository.kt` (öffentliche API ohne Schlüssel),
-  `download/YtDlpBridge.kt` + `app/src/main/python/ytdlp_bridge.py`,
-  `download/AudioConverter.kt` (FFmpegKit).
+  Playlist-Import, manueller Abgleich), `sync/DownloadCancelToken.kt`,
+  `storage/DownloadQueueStore.kt` + `model/DownloadQueueModels.kt` (persistente
+  Warteschlange), `spotify/SpotifyRepository.kt` (öffentliches Embed + anonymer
+  Token + `spclient`, ohne Login/Client-ID/Premium), `deezer/DeezerRepository.kt`
+  (öffentliche API ohne Schlüssel), `download/YtDlpBridge.kt` +
+  `app/src/main/python/ytdlp_bridge.py`, `download/AudioConverter.kt`
+  (FFmpegKit).
 - **Speicherung:** `storage/StorageManager.kt` (Standardordner per MediaStore +
   Dateisystem-Fallback, eigener SAF-Ordner rekursiv, Cover-Extraktion),
   `storage/AppPlaylistStore.kt` + `storage/AppStoreCodec.kt`
   (`filesDir/playlist_sync_v2.json`, atomar), `storage/LocalLibrary.kt`
-  (Dateiscan/Schlüssel), `storage/CoverStorage.kt` (lokale Cover/Cache).
-  Audiodateien liegen gemeinsam im Musikordner; die Playlist-Zuordnung lebt
-  nur in der App.
+  (Dateiscan/Schlüssel), `storage/LibraryLogic.kt` (Filter/Sortierung,
+  Duplikate, verwaiste Dateien, Playlist-Mehrfachauswahl),
+  `storage/CoverStorage.kt` (lokale Cover/Cache). Audiodateien liegen gemeinsam
+  im Musikordner; die Playlist-Zuordnung lebt nur in der App.
 - **Regeln/Automatik:** `sync/DownloadPolicy.kt` (reine WLAN-Regel),
   `system/BluetoothAutoStartPolicy.kt` + `BluetoothAutoStart.kt` +
   `BluetoothAutoStartReceiver.kt` (Persistenz, Geräteauswahl, ACL_CONNECTED).
@@ -132,30 +152,38 @@ Musik wird ausschließlich aus dem lokalen Musikordner abgespielt.
    `READ_EXTERNAL_STORAGE` (Android 10–12) ab. Ein eigener SAF-Ordner wird
    rekursiv über `DocumentFile` gelesen/geschrieben.
 
-## Tests und Verifikation (Stand 27.12.2026)
+## Tests und Verifikation (Stand 28.12.2026)
 
+- `python tools/quality_check.py --mode quick` grün.
 - `python tools/quality_check.py --mode android`: `:app:assembleDebug`,
-  `:app:testDebugUnitTest` (67 Tests), `:app:lintDebug` offline erfolgreich;
-  `--mode quick` grün.
+  `:app:testDebugUnitTest` (92 Tests), `:app:lintDebug` offline erfolgreich
+  (keine Lint-Fehler; 32 Warnungen, keine Baseline-Datei nötig).
 - Unit-Tests u. a. für Warteschlangenlogik inkl. 1-Titel-Loop, kurzer Playlist
-  und Duplikatregel (`QueueLogicTest`), Equalizer/Bass-Mehrfrequenzen
-  (`TenBandEqualizerTest`), lokale Bibliothek inkl. Cover-Vorrang
-  (`LocalLibraryTest`), WLAN-Regel (`DownloadPolicyTest`), Bluetooth-Autostart-
-  Regel (`BluetoothAutoStartPolicyTest`), Datencodec, Playlist-Link-Parser
-  und Metadaten.
-- `python tools/quality_check.py --mode ui`: 3 Compose-Gerätetests auf dem
-  verwalteten Emulator erfolgreich (Home-Einstieg, Playlist-Anlage, direktes
-  Löschen in „Alle Songs“ ohne zweiten Dialog).
+  und Duplikatregel (`QueueLogicTest`), Equalizer/Bass/Loudness/eigene Presets
+  (`TenBandEqualizerTest`, `TenBandEqSpecTest`, `AudioFxTest`,
+  `EqPresetCodecTest`), lokale Bibliothek inkl. Cover-Vorrang, Tag-Duplikaten,
+  Filter/Sortierung und verwaisten Dateien (`LocalLibraryTest`,
+  `LibraryLogicTest`, `DownloadQueueCodecTest`), Playlist-Mehrfachauswahl
+  (`PlaylistEditLogicTest`), WLAN-Regel (`DownloadPolicyTest`),
+  Bluetooth-Allowlist (`BluetoothAutoStartPolicyTest`), Datencodec,
+  Playlist-Link-Parser und Metadaten.
+- `python tools/quality_check.py --mode ui`: 22 Compose-Gerätetests auf dem
+  verwalteten Emulator erfolgreich (Smoke-Test je Screen, Löschen,
+  Warteschlange, Settings-Schalter, Suche/Mehrfachauswahl,
+  Verwaiste-Dateien-Löschen).
 - Emulator-Prüfung (API 37, Runden 3–5): Erststart/Home, Audio-Berechtigung,
   rekursiver Scan, Playlists erstellen/befüllen, Wiedergabe, Warteschlange inkl.
   Nachfüllen/Einfügen/Entfernen/Umsortieren, fehlende Datei mit automatischem
   Sprung (auch bei Fehler während der Wiedergabe), Neustart mit automatischem
   Start des zuletzt gespielten Titels, Mini-Player, SAF-Ordnerwechsel/Reset,
   Einzel-Song-Suche, Download-Ziel-Dialog, Playlist-Link-Import,
-  Überblendungs-Log und Offline-Suche.
-- **Nicht auf physischer Hardware verifiziert (v1.6.3):** Bluetooth-Autostart
-  mit gekoppeltem Gerät, realer WLAN-/Mobilfunkwechsel und hörbare Lautstärke
-  (Überblendung/Fade-in/Benachrichtigungs-Play) über echte Lautsprecher.
+  Überblendungs-Log und Offline-Suche. Release-R8-APK (v1.7.0) auf dem Emulator
+  gebaut, installiert und gestartet.
+- **Nicht auf physischer Hardware verifiziert (v1.7.0):** Bluetooth-Autostart
+  mit gekoppeltem Gerät, realer WLAN-/Mobilfunkwechsel, MediaSession-
+  Warteschlange in Android Auto/Bluetooth sowie hörbare Lautstärke
+  (Überblendung/Fade-in/Benachrichtigungs-Play/Loudness-Normalisierung) über
+  echte Lautsprecher.
 
 ## Bekannte Einschränkungen
 
@@ -164,6 +192,10 @@ Musik wird ausschließlich aus dem lokalen Musikordner abgespielt.
   Import-Metadaten funktionieren; Downloads können dadurch fehlschlagen, ohne
   dass die App abstürzt. Es werden bewusst keine Cookies/Logins aus der App
   genutzt.
+- **Keine direkte Zielformat-Extraktion durch yt-dlp:** Chaquopy bringt keine
+  ausführbare ffmpeg-Binary mit und FFmpegKit liefert nur native Bibliotheken/
+  Java-API. Daher lädt yt-dlp den Audio-Stream und FFmpegKit konvertiert ins
+  Zielformat (MP3/WAV/FLAC).
 - **Kein Datenmigrationspfad:** Der neue Datenbestand
   (`playlist_sync_v2.json`) übernimmt alte Test-Playlists nicht. Eine bereits
   konfigurierte SAF-Ordner-Einstellung (`root_tree_uri`) bleibt erhalten.
@@ -195,8 +227,8 @@ Details: `docs/security-review.md`.
 
 ## Release
 
-- Version `1.6.3` (`versionCode 11`).
-- GitHub-Release `v1.6.3`, Titel „PlaylistSync v1.6.3“, Assets
+- Version `1.7.0` (`versionCode 12`).
+- GitHub-Release `v1.7.0`, Titel „PlaylistSync v1.7.0“, Assets
   `app-debug.apk` und `app-release.apk`.
 
 ## Nutzungshinweis

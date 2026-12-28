@@ -55,6 +55,7 @@ import com.example.playlistsync.model.Playlist
 import com.example.playlistsync.player.PlaybackController
 import com.example.playlistsync.player.PlaybackState
 import com.example.playlistsync.ui.theme.CoverThumb
+import kotlin.math.roundToInt
 
 /**
  * Vollbild-Player: Cover, Titel/Interpret, Seekbar, Vor/Zurueck,
@@ -74,6 +75,8 @@ fun PlayerScreen(
     onAddToPlaylist: (String) -> Unit = {}
 ) {
     var showAddToPlaylist by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
     var swipeTotal by remember(playback.track?.filename, playback.queueIndex) {
         mutableFloatStateOf(0f)
     }
@@ -135,7 +138,12 @@ fun PlayerScreen(
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             swipeTotal += dragAmount
-                            if (swipeTotal < -160f && !swipeTriggered) {
+                            if (swipeTotal > 160f && !swipeTriggered) {
+                                // Cover nach rechts wischen: naechster Titel.
+                                swipeTriggered = true
+                                controller.next()
+                            } else if (swipeTotal < -160f && !swipeTriggered) {
+                                // Cover nach links wischen: Playlist-Bearbeitung oeffnen.
                                 swipeTriggered = true
                                 onOpenPlaylist()
                             }
@@ -163,7 +171,26 @@ fun PlayerScreen(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { showSpeedDialog = true }) {
+                    Text("Tempo ${formatSpeed(playback.playbackSpeed)}×")
+                }
+                TextButton(onClick = { showSleepDialog = true }) {
+                    val remaining = playback.sleepTimerRemainingMs
+                    Text(
+                        if (remaining > 0) "Timer ${formatMs(remaining)}"
+                        else "Sleep-Timer",
+                        color = if (remaining > 0) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
 
             val duration = playback.durationMs.coerceAtLeast(0)
             val fraction =
@@ -251,6 +278,98 @@ fun PlayerScreen(
         }
     }
 
+    if (showSpeedDialog) {
+        var speed by remember(playback.playbackSpeed) {
+            mutableFloatStateOf(playback.playbackSpeed.coerceIn(0.5f, 2f))
+        }
+        AlertDialog(
+            onDismissRequest = { showSpeedDialog = false },
+            title = { Text("Wiedergabegeschwindigkeit") },
+            text = {
+                Column {
+                    Text(
+                        "${formatSpeed(speed)}×",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Slider(
+                        value = speed,
+                        onValueChange = { speed = it },
+                        valueRange = 0.5f..2f,
+                        steps = 5
+                    )
+                    Text(
+                        "0,5× bis 2× (Schritte zu 0,25×)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        controller.setPlaybackSpeed(speed)
+                        showSpeedDialog = false
+                    }
+                ) { Text("Übernehmen") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            controller.setPlaybackSpeed(1f)
+                            showSpeedDialog = false
+                        }
+                    ) { Text("Normal (1×)") }
+                    TextButton(onClick = { showSpeedDialog = false }) { Text("Abbrechen") }
+                }
+            }
+        )
+    }
+
+    if (showSleepDialog) {
+        AlertDialog(
+            onDismissRequest = { showSleepDialog = false },
+            title = { Text("Sleep-Timer") },
+            text = {
+                Column {
+                    Text(
+                        "Die Wiedergabe pausiert automatisch nach Ablauf.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    listOf(15, 30, 45, 60, 90).forEach { minutes ->
+                        TextButton(
+                            onClick = {
+                                controller.setSleepTimer(minutes)
+                                showSleepDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("$minutes Minuten")
+                        }
+                    }
+                    if (playback.sleepTimerRemainingMs > 0) {
+                        TextButton(
+                            onClick = {
+                                controller.cancelSleepTimer()
+                                showSleepDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Timer ausschalten", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showSleepDialog = false }) { Text("Abbrechen") }
+            }
+        )
+    }
+
     if (showAddToPlaylist) {
         AlertDialog(
             onDismissRequest = { showAddToPlaylist = false },
@@ -317,4 +436,15 @@ fun PlayerScreen(
 private fun formatMs(ms: Long): String {
     val seconds = (ms / 1000).coerceAtLeast(0)
     return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+private fun formatSpeed(speed: Float): String {
+    val hundredths = (speed * 100).roundToInt()
+    val whole = hundredths / 100
+    val frac = hundredths % 100
+    return when {
+        frac == 0 -> "$whole.0"
+        frac % 10 == 0 -> "$whole.${frac / 10}"
+        else -> "$whole.${"%02d".format(frac)}"
+    }
 }

@@ -120,6 +120,21 @@ object AppPlaylistStore {
     fun moveTrack(context: Context, playlistId: String, from: Int, to: Int): AppData =
         update(context) { data -> AppDataOps.moveTrack(data, playlistId, from, to) }
 
+    fun insertTrackAt(context: Context, playlistId: String, index: Int, track: Track): AppData =
+        update(context) { data -> AppDataOps.insertTrackAt(data, playlistId, index, track) }
+
+    fun removeTracksAt(context: Context, playlistId: String, indices: Set<Int>): AppData =
+        update(context) { data -> AppDataOps.removeTracksAt(data, playlistId, indices) }
+
+    fun setPlaylistTracks(context: Context, playlistId: String, tracks: List<Track>): AppData =
+        update(context) { data -> AppDataOps.setPlaylistTracks(data, playlistId, tracks) }
+
+    fun restoreTracks(
+        context: Context,
+        playlistId: String,
+        removed: List<Pair<Int, Track>>
+    ): AppData = update(context) { data -> AppDataOps.restoreTracks(data, playlistId, removed) }
+
     fun updatePlaylist(context: Context, playlistId: String, transform: (Playlist) -> Playlist): AppData =
         update(context) { data -> AppDataOps.updatePlaylist(data, playlistId, transform) }
 

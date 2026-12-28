@@ -14,13 +14,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.playlistsync.model.Playlist
+import com.example.playlistsync.storage.LibraryLogic
 import com.example.playlistsync.ui.home.HomeUiState
 import com.example.playlistsync.ui.theme.AppleButton
 import com.example.playlistsync.ui.theme.AppleSectionHeader
@@ -47,12 +51,18 @@ fun LibraryScreen(
     state: HomeUiState,
     onOpenPlaylist: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
-    onOpenAllSongs: () -> Unit = {}
+    onOpenAllSongs: () -> Unit = {},
+    onDeleteLocalTrack: (String) -> Unit = {},
+    onPlayLocalTrack: (String) -> Unit = {}
 ) {
     var newName by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("") }
+    var showOrphans by remember { mutableStateOf(false) }
     val visible = state.playlists.filter {
         filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true)
+    }
+    val orphans = remember(state.localTracks, state.playlists) {
+        LibraryLogic.orphanTracks(state.localTracks, state.playlists)
     }
 
     LazyColumn(
@@ -102,6 +112,71 @@ fun LibraryScreen(
                         contentDescription = "Alle Songs öffnen",
                         tint = MaterialTheme.colorScheme.primary
                     )
+                }
+            }
+        }
+
+        if (orphans.isNotEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Verwaiste Dateien",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    "${orphans.size} Datei(en) in keiner Playlist",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { showOrphans = !showOrphans }) {
+                                Text(if (showOrphans) "Ausblenden" else "Anzeigen")
+                            }
+                        }
+                        if (showOrphans) {
+                            Spacer(Modifier.height(8.dp))
+                            orphans.forEach { track ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable { onPlayLocalTrack(track.filename) }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CoverThumb(track.coverUrl, size = 38.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            track.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            track.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteLocalTrack(track.filename) }) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = "Verwaiste Datei löschen",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

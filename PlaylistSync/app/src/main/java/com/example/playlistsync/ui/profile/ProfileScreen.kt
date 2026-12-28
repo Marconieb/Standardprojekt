@@ -124,7 +124,7 @@ fun ProfileScreen(viewModel: HomeViewModel) {
         }
 
         Text(
-            "PlaylistSync ist eine private App fuer Freunde - ohne Login, ohne Cloud " +
+            "OnSpot ist eine private App fuer Freunde - ohne Login, ohne Cloud " +
                 "und ohne Server.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

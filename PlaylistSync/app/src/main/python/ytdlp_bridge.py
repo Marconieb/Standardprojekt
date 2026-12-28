@@ -58,10 +58,20 @@ def search_candidates(query, limit=5):
     return json.dumps(results)
 
 
+class DownloadCancelled(Exception):
+    """Wird aus dem Fortschritts-Hook geworfen, um yt-dlp abzubrechen."""
+
+
 def download_audio(video_url, output_dir, output_basename, progress_listener=None):
     def hook(d):
         if progress_listener is None:
             return
+        try:
+            cancelled = progress_listener.isCancelled()
+        except Exception:
+            cancelled = False
+        if cancelled:
+            raise DownloadCancelled("download cancelled")
         try:
             status = d.get("status") or ""
             downloaded = d.get("downloaded_bytes") or 0

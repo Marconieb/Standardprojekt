@@ -17,17 +17,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -78,6 +85,15 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsState()
     val fx by AudioFx.state.collectAsState()
     val context = LocalContext.current
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) viewModel.exportAppData(uri) }
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.importAppData(uri) }
+    var showSavePreset by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
+    var presetError by remember { mutableStateOf<String?>(null) }
     var bluetoothDevices by remember { mutableStateOf<List<BluetoothDeviceChoice>>(emptyList()) }
     var bluetoothPermissionGranted by remember {
         mutableStateOf(BluetoothAutoStart.hasConnectPermission(context))
@@ -201,6 +217,31 @@ fun SettingsScreen(
             }
         }
 
+        // --- Sicherung (JSON per SAF) ---------------------------------------
+        SettingsCard {
+            Text("Sicherung", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Playlists, Metadaten und Cover-Zuordnung als lokale JSON-Datei exportieren oder importieren.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { exportLauncher.launch("onspot-sicherung.json") },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Daten exportieren")
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = { importLauncher.launch(arrayOf("*/*")) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Daten importieren")
+            }
+        }
+
         // --- Ueberblendung -------------------------------------------------
         SettingsCard {
             Row(
@@ -217,7 +258,11 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(checked = state.fadeEnabled, onCheckedChange = viewModel::onFadeEnabled)
+                Switch(
+                    checked = state.fadeEnabled,
+                    onCheckedChange = viewModel::onFadeEnabled,
+                    modifier = Modifier.semantics { contentDescription = "Überblendung" }
+                )
             }
             if (state.fadeEnabled) {
                 Slider(
@@ -240,7 +285,8 @@ fun SettingsScreen(
                 }
                 Switch(
                     checked = state.downloadWlanOnly,
-                    onCheckedChange = viewModel::onDownloadWlanOnlyChanged
+                    onCheckedChange = viewModel::onDownloadWlanOnlyChanged,
+                    modifier = Modifier.semantics { contentDescription = "Download nur über WLAN" }
                 )
             }
             if (state.downloadWlanOnly) {
@@ -261,7 +307,11 @@ fun SettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Equalizer", style = MaterialTheme.typography.titleMedium)
                 }
-                Switch(checked = fx.enabled, onCheckedChange = viewModel::onEqEnabled)
+                Switch(
+                    checked = fx.enabled,
+                    onCheckedChange = viewModel::onEqEnabled,
+                    modifier = Modifier.semantics { contentDescription = "Equalizer" }
+                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -280,6 +330,32 @@ fun SettingsScreen(
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                         )
                     )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(
+                    onClick = {
+                        presetName = ""
+                        presetError = null
+                        showSavePreset = true
+                    },
+                    enabled = fx.enabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Preset speichern")
+                }
+                if (fx.presetIndex >= TenBandEqSpec.PRESETS.size) {
+                    TextButton(
+                        onClick = { viewModel.onDeleteEqPreset(fx.presetIndex) },
+                        enabled = fx.enabled,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Preset löschen", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
 
@@ -360,6 +436,74 @@ fun SettingsScreen(
                 valueRange = 0f..1000f,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Lautstärke normalisieren", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (fx.loudnessNormalization) "Leise Titel werden angehoben, laute abgesenkt."
+                        else "Aus – Titel behalten ihre ursprüngliche Lautstärke.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = fx.loudnessNormalization,
+                    onCheckedChange = viewModel::onLoudnessNormalizationChanged,
+                    modifier = Modifier.semantics { contentDescription = "Lautstärke normalisieren" }
+                )
+            }
+        }
+
+        if (showSavePreset) {
+            AlertDialog(
+                onDismissRequest = { showSavePreset = false },
+                title = { Text("Preset speichern") },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = presetName,
+                            onValueChange = {
+                                presetName = it
+                                presetError = null
+                            },
+                            label = { Text("Name des Presets") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        presetError?.let { message ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (viewModel.onSaveEqPreset(presetName)) {
+                                showSavePreset = false
+                            } else {
+                                presetError = "Bitte einen Namen eingeben."
+                            }
+                        },
+                        enabled = presetName.isNotBlank()
+                    ) { Text("Speichern") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSavePreset = false }) { Text("Abbrechen") }
+                }
+            )
         }
 
         // --- Automatischer Start bei Bluetooth ---------------------------------
@@ -381,7 +525,8 @@ fun SettingsScreen(
                         } else {
                             viewModel.onBluetoothAutoStartChanged(enabled)
                         }
-                    }
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Bluetooth-Autostart" }
                 )
             }
             if (state.bluetoothAutoStart) {
@@ -422,28 +567,45 @@ fun SettingsScreen(
                     Spacer(Modifier.height(4.dp))
                     bluetoothDevices.forEach { device ->
                         val selected = device.address in state.selectedBluetoothAddresses
-                        Row(
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+                            ),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(vertical = 4.dp)
                                 .clickable {
                                     viewModel.onBluetoothDeviceToggled(device.address, !selected)
                                 }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Checkbox(checked = selected, onCheckedChange = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    device.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Filled.Headset,
+                                    contentDescription = device.name,
+                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(24.dp)
                                 )
-                                Text(
-                                    device.address,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Spacer(Modifier.width(12.dp))
+                                Checkbox(checked = selected, onCheckedChange = null)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        device.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        device.address,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }

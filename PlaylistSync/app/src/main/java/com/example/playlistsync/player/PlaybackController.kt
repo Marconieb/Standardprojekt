@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -47,7 +48,11 @@ data class PlaybackState(
     val durationMs: Long = 0L,
     /** 0 = aus, 1 = ganze Liste wiederholen, 2 = einen Song in Dauerschleife. */
     val repeatMode: Int = Repeat.OFF,
-    val shuffle: Boolean = false
+    val shuffle: Boolean = false,
+    /** Wiedergabegeschwindigkeit (0.5 bis 2.0). */
+    val playbackSpeed: Float = 1f,
+    /** Verbleibende Zeit des Sleep-Timers in Millisekunden (0 = aus). */
+    val sleepTimerRemainingMs: Long = 0L
 ) {
     object Repeat {
         const val OFF = 0
@@ -124,6 +129,32 @@ class PlaybackController(context: Context) {
     private var missingLimit = 0
     private val shuffleVisited = mutableSetOf<Int>()
 
+    /** Startposition fuer den naechsten Titel (Fortsetzen nach App-Neustart). */
+    private var pendingStartPositionMs = 0L
+
+    /** Speed-Einstellung (bleibt ueber Titelwechsel erhalten). */
+    private var playbackSpeed = 1f
+
+    /** Sleep-Timer: absoluter Ablaufzeitpunkt in uptimeMillis (0 = aus). */
+    private var sleepTimerEndMs = 0L
+
+    /** Zuletzt an den Service gemeldete Queue (fuer Android Auto/Bluetooth). */
+    private var lastSentQueue: Any? = null
+
+    /** Android Auto/Bluetooth: volle Warteschlange an die MediaSession melden. */
+    private fun sendQueueToService(c: MediaController, s: PlaybackState) {
+        val args = Bundle().apply {
+            putStringArrayList("titles", ArrayList(s.queue.map { it.title }))
+            putStringArrayList("artists", ArrayList(s.queue.map { it.artist }))
+            putStringArrayList("artworks", ArrayList(s.queue.map { it.coverUrl.orEmpty() }))
+            putStringArrayList("ids", ArrayList(s.queue.map { it.filename }))
+            putLongArray("durations", s.queue.map { it.durationMs }.toLongArray())
+            putInt("index", s.queueIndex.coerceAtLeast(0))
+        }
+        sendCustomTo(c, PlaybackActions.ACTION_SET_QUEUE, args)
+        lastSentQueue = Triple(s.queue, s.queueIndex, s.contextId)
+    }
+
     fun setFadeSeconds(seconds: Int) {
         fadeSeconds = seconds.coerceIn(0, 10)
         sendFadeToService()
@@ -196,6 +227,19 @@ class PlaybackController(context: Context) {
                     PlaybackActions.ACTION_CROSSFADED_BROADCAST -> handleCrossfaded()
                     PlaybackActions.ACTION_CROSSFADE_STARTED -> serviceCrossfading = true
                     PlaybackActions.ACTION_CROSSFADE_ABORTED -> handleCrossfadeAborted()
+                    PlaybackActions.ACTION_JUMP_BROADCAST -> {
+                        val idx = intent.getIntExtra("index", -1)
+                        val pos = intent.getLongExtra("position_ms", 0L)
+                        if (idx in _state.value.queue.indices) {
+                            pendingStartPositionMs = pos.coerceAtLeast(0L)
+                            if (idx == _state.value.queueIndex && _state.value.track != null) {
+                                pendingStartPositionMs = 0L
+                                seekTo(pos)
+                            } else {
+                                playQueueAt(idx)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -208,6 +252,7 @@ class PlaybackController(context: Context) {
                 addAction(PlaybackActions.ACTION_CROSSFADED_BROADCAST)
                 addAction(PlaybackActions.ACTION_CROSSFADE_STARTED)
                 addAction(PlaybackActions.ACTION_CROSSFADE_ABORTED)
+                addAction(PlaybackActions.ACTION_JUMP_BROADCAST)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
@@ -274,6 +319,8 @@ class PlaybackController(context: Context) {
                         PlaybackActions.ACTION_SET_FADE,
                         Bundle().apply { putLong("fade_ms", fadeSeconds * 1000L) }
                     )
+                    c.setPlaybackParameters(PlaybackParameters(playbackSpeed, 1f))
+                    lastSentQueue = null
                 }
             } catch (e: Exception) {
                 // Service nicht verfuegbar - UI zeigt dann keinen laufenden Player.
@@ -285,6 +332,25 @@ class PlaybackController(context: Context) {
             var tick = 0
             while (isActive) {
                 val c = controller
+                val snapshot = _state.value
+                if (c != null && snapshot.queue.isNotEmpty()) {
+                    val queueKey = Triple(snapshot.queue, snapshot.queueIndex, snapshot.contextId)
+                    if (queueKey != lastSentQueue) sendQueueToService(c, snapshot)
+                }
+                if (sleepTimerEndMs > 0L) {
+                    val remaining = (sleepTimerEndMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+                    if (remaining <= 0L) {
+                        sleepTimerEndMs = 0L
+                        _state.update { it.copy(sleepTimerRemainingMs = 0L) }
+                        if (c != null && c.isPlaying) {
+                            sendCancelCrossfade()
+                            c.pause()
+                            _state.update { it.copy(isPlaying = false) }
+                        }
+                    } else if (tick % 10 == 0) {
+                        _state.update { it.copy(sleepTimerRemainingMs = remaining) }
+                    }
+                }
                 if (c != null && _state.value.track != null) {
                     val pos = c.currentPosition.coerceAtLeast(0L)
                     val dur = c.duration
@@ -337,6 +403,7 @@ class PlaybackController(context: Context) {
     fun playFromPlaylist(playlistId: String, tracks: List<Track>, startIndex: Int) {
         if (tracks.isEmpty() || startIndex !in tracks.indices) return
         val setup = QueueLogic.queueFromIndex(tracks, startIndex)
+        pendingStartPositionMs = 0L
         startSetup(playlistId, tracks, setup)
     }
 
@@ -344,11 +411,17 @@ class PlaybackController(context: Context) {
      * App-Start: baut die Warteschlange komplett neu aus der zuletzt gespielten
      * Playlist und startet den zuletzt gespielten Titel automatisch.
      */
-    fun restoreAndPlay(playlistId: String, tracks: List<Track>, lastTrack: Track?) {
+    fun restoreAndPlay(
+        playlistId: String,
+        tracks: List<Track>,
+        lastTrack: Track?,
+        startPositionMs: Long = 0L
+    ) {
         if (lastTrack == null) return
         if (tracks.isEmpty() && lastTrack.filename.isBlank()) return
         val setup = QueueLogic.initialQueue(tracks, lastTrack)
         if (setup.queue.isEmpty()) return
+        pendingStartPositionMs = startPositionMs.coerceAtLeast(0L)
         startSetup(playlistId, tracks, setup)
     }
 
@@ -522,6 +595,30 @@ class PlaybackController(context: Context) {
         loadCurrent()
     }
 
+    /** Aendert die Wiedergabegeschwindigkeit (0.5 bis 2.0). */
+    fun setPlaybackSpeed(speed: Float) {
+        playbackSpeed = speed.coerceIn(0.5f, 2f)
+        _state.update { it.copy(playbackSpeed = playbackSpeed) }
+        controller?.setPlaybackParameters(PlaybackParameters(playbackSpeed, 1f))
+    }
+
+    /** Startet den Sleep-Timer: nach [minutes] Minuten wird die Wiedergabe pausiert (0 = aus). */
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerEndMs = if (minutes <= 0) {
+            0L
+        } else {
+            SystemClock.uptimeMillis() + minutes * 60_000L
+        }
+        _state.update {
+            it.copy(sleepTimerRemainingMs = (sleepTimerEndMs - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerEndMs = 0L
+        _state.update { it.copy(sleepTimerRemainingMs = 0L) }
+    }
+
     fun toggleRepeat() {
         val next = when (_state.value.repeatMode) {
             PlaybackState.Repeat.OFF -> PlaybackState.Repeat.ALL
@@ -535,8 +632,22 @@ class PlaybackController(context: Context) {
     }
 
     fun toggleShuffle() {
+        val newShuffle = !_state.value.shuffle
         shuffleVisited.clear()
-        _state.update { it.copy(shuffle = !it.shuffle) }
+        shuffleHistory.clear()
+        _state.update { it.copy(shuffle = newShuffle) }
+        if (newShuffle && _state.value.queue.size > 1 &&
+            _state.value.queueIndex in _state.value.queue.indices
+        ) {
+            // Die upcoming-Einträge der Warteschlange mischen, damit sich die
+            // Wiedergabereihenfolge tatsächlich ändert.
+            val list = _state.value.queue.toMutableList()
+            val start = _state.value.queueIndex.coerceIn(0, list.lastIndex)
+            if (start < list.lastIndex) {
+                java.util.Collections.shuffle(list.subList(start + 1, list.size))
+            }
+            _state.update { it.copy(queue = list) }
+        }
         refreshPreparedNext()
     }
 
@@ -586,6 +697,24 @@ class PlaybackController(context: Context) {
         shuffleHistory.clear()
         _state.update { it.copy(queue = edit.queue, queueIndex = edit.currentIndex) }
         refreshPreparedNext()
+    }
+
+    /** Stellt einen zuvor entfernten Titel an seiner Position wieder her (Rueckgaengig). */
+    fun restoreQueueItem(index: Int, track: Track) {
+        val s = _state.value
+        val insertAt = index.coerceIn(0, s.queue.size)
+        val wasEmpty = s.queue.isEmpty()
+        val newQueue = s.queue.toMutableList().apply { add(insertAt, track) }
+        val newIndex = when {
+            wasEmpty -> 0
+            insertAt <= s.queueIndex -> (s.queueIndex + 1).coerceAtMost(newQueue.lastIndex)
+            else -> s.queueIndex.coerceIn(0, newQueue.lastIndex)
+        }
+        shuffleVisited.clear()
+        shuffleHistory.clear()
+        shuffleNextIndex = null
+        _state.update { it.copy(queue = newQueue, queueIndex = newIndex) }
+        if (wasEmpty || _state.value.track == null) loadCurrent() else refreshPreparedNext()
     }
 
     fun removeQueueItem(index: Int) {
@@ -708,10 +837,15 @@ class PlaybackController(context: Context) {
         loadJob?.cancel()
         shuffleNextIndex = null
         val generation = ++loadGeneration
+        val startPosition = pendingStartPositionMs.coerceIn(
+            0L,
+            track.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        )
+        pendingStartPositionMs = 0L
         _state.update {
             it.copy(
                 track = track,
-                positionMs = 0,
+                positionMs = startPosition,
                 durationMs = track.durationMs,
                 isBuffering = true,
                 isPlaying = false
@@ -737,7 +871,7 @@ class PlaybackController(context: Context) {
             consecutiveMissing = 0
             _state.update { it.copy(isBuffering = false) }
             onTrackPlaybackStarted?.invoke(track, playbackContextId)
-            startPlayback(c, mediaUri, track)
+            startPlayback(c, mediaUri, track, startPosition)
             // Nach dem Start immer den naechsten Titel vorbereiten, damit
             // die Ueberblendung zum naechsten Titel moeglich ist.
             preloadNext()
@@ -810,7 +944,12 @@ class PlaybackController(context: Context) {
         loadCurrent()
     }
 
-    private fun startPlayback(c: MediaController, uri: String, track: Track) {
+    private fun startPlayback(
+        c: MediaController,
+        uri: String,
+        track: Track,
+        startPositionMs: Long = 0L
+    ) {
         // Vorbereiteter naechster Titel im Service verwerfen, bevor der
         // Session-Player ein neues MediaItem bekommt (Reihenfolge auf dem
         // Main-Looper des Services bleibt erhalten).
@@ -838,6 +977,10 @@ class PlaybackController(context: Context) {
         lastPlaybackPositionMs = 0L
         c.volume = if (fadeSeconds > 0) 0f else 1f
         c.prepare()
+        if (startPositionMs > 0L) {
+            c.seekTo(startPositionMs)
+            _state.update { it.copy(positionMs = startPositionMs) }
+        }
         c.play()
         _state.update { it.copy(isBuffering = false) }
     }

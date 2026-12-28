@@ -31,6 +31,22 @@ Hier nur die häufig benötigten Orientierungspunkte zusammenfassen.
   WLAN; Bluetooth-Autostart startet die App nur für ausgewählte gekoppelte
   Geräte (standardmäßig aus). Cover werden aus dem Musikordner gelesen
   (Sidecar/eingebettet/MediaStore) und beim Download lokal abgelegt.
+- Download-Warteschlange ist persistent (`filesDir/download_queue.json`),
+  abbrechbar und unterstützt Retry, Fortsetzen und Leeren; Suchergebnisse sind
+  mehrfach auswählbar. Duplikate werden über Dateinamen und Titel-/Interpret-Tags
+  im Musikordner erkannt (auch für vom PC kopierte Dateien).
+- yt-dlp lädt weiterhin den Audio-Stream und FFmpegKit konvertiert ins
+  Zielformat; eine direkte Zielformat-Extraktion durch yt-dlp ist ohne
+  ausführbare ffmpeg-Binary in Chaquopy/FFmpegKit technisch nicht umsetzbar.
+- Bibliothek („Alle Songs“) ist nach Titel, Interpret, Album, Dauer, Format
+  und Hinzugefügt sortierbar, durchsuchbar und formatfilterbar; verwaiste
+  Dateien werden angezeigt und können gelöscht werden. Echte Playlists bieten
+  Songsuche, Mehrfachauswahl (Entfernen/Verschieben) und Rückgängig-Snackbar;
+  lokale JSON-Sicherung läuft per SAF (Export/Import).
+- Player merkt die Wiedergabeposition, bietet Tempo 0,5–2×, Sleep-Timer,
+  Cover-Wisch nach rechts (nächster Titel), eigene EQ-Presets und
+  Loudness-Normalisierung; die Warteschlange wird für MediaSession/Android Auto
+  bzw. Bluetooth als Timeline veröffentlicht.
 - Fehlende Dateien zeigen eine kurze Meldung und werden automatisch
   übersprungen (beim Laden und bei Wiedergabefehlern).
 - Der Mini-Player ist überall außer im Vollbild-Player sichtbar; die
@@ -40,4 +56,4 @@ Details zu Umsetzung, Prüfungen und Einschränkungen (u. a. YouTube-Bot-Prüfun
 bei yt-dlp) stehen in [docs/decisions.md](../decisions.md) und
 [docs/app-spec.md](../app-spec.md).
 
-Stand: 2026-12-27 (v1.6.3).
+Stand: 2026-12-28 (v1.7.0).
