@@ -23,7 +23,7 @@ object TenBandEqSpec {
     const val MIN_LEVEL_MB = -1200
     const val MAX_LEVEL_MB = 1200
     const val LEVEL_STEP_MB = 100
-    const val MAX_BASS_DB = 18.0
+    const val MAX_BASS_DB = 30.0
 
     // Logarithmisch verteilt: mehr Resolution im Bassbereich, weniger in den Höhen.
     // Dies gibt dem Bass-Boost mehr Frequenzbander und wirkt natürlicher.
@@ -102,6 +102,8 @@ class TenBandEqualizer(
     private var normalize = false
     /** Geglaetteter Verstaerkungsfaktor der Lautheitsregelung. */
     private var currentGain = 1.0
+    /** Ob die Lautheitsnormalisierung bereits einmal pro Song initialisiert wurde. */
+    private var songNormalizationInitialized = false
     private var configured = false
 
     init {
@@ -218,7 +220,10 @@ class TenBandEqualizer(
         }
         val rms = sqrt(sum / count.coerceAtLeast(1))
         val desired = if (rms < 0.004) 1.0 else (NORMALIZE_TARGET_RMS / rms).coerceIn(0.25, 2.5)
-        currentGain += (desired - currentGain) * NORMALIZE_SMOOTHING
+        if (!songNormalizationInitialized) {
+            currentGain = desired
+            songNormalizationInitialized = true
+        }
         return currentGain
     }
 
@@ -227,6 +232,14 @@ class TenBandEqualizer(
             Arrays.fill(z1[f], 0.0)
             Arrays.fill(z2[f], 0.0)
         }
+        currentGain = 1.0
+        songNormalizationInitialized = false
+    }
+
+    /** Setzt die Lautheitsnormalisierung pro Song zurück (wird z. B. bei
+     *  Titelwechsel aufgerufen). */
+    fun resetSongNormalization() {
+        songNormalizationInitialized = false
         currentGain = 1.0
     }
 

@@ -221,6 +221,7 @@ fun PlayerScreen(
             Spacer(Modifier.height(16.dp))
 
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
